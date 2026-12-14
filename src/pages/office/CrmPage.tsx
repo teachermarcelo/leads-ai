@@ -56,6 +56,8 @@ export const CrmPage: React.FC = () => {
     status: 'novo_contato' as LeadStage,
     source: 'Cadastro manual',
     preferredChannel: 'WhatsApp',
+    city: '',
+    state: 'SP',
     assigneeName: '',
     tagsRaw: '',
     notes: '',
@@ -117,6 +119,9 @@ export const CrmPage: React.FC = () => {
       category: form.category,
       status: form.status,
       source: form.source,
+      city: form.city || undefined,
+      state: form.state || undefined,
+      inboundChannel: 'manual',
       preferredChannel: form.preferredChannel,
       assigneeName: form.assigneeName || undefined,
       tags,
@@ -132,6 +137,8 @@ export const CrmPage: React.FC = () => {
       status: 'novo_contato',
       source: 'Cadastro manual',
       preferredChannel: 'WhatsApp',
+      city: '',
+      state: 'SP',
       assigneeName: '',
       tagsRaw: '',
       notes: '',
@@ -446,6 +453,29 @@ export const CrmPage: React.FC = () => {
                   />
                 </div>
               </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div className="col-span-2">
+                  <label className="block text-xs font-semibold mb-1">Cidade</label>
+                  <input
+                    type="text"
+                    value={form.city}
+                    onChange={(e) => setForm({ ...form, city: e.target.value })}
+                    placeholder="Ex.: Campinas"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">UF</label>
+                  <input
+                    type="text"
+                    maxLength={2}
+                    value={form.state}
+                    onChange={(e) => setForm({ ...form, state: e.target.value.toUpperCase() })}
+                    placeholder="SP"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent"
+                  />
+                </div>
+              </div>
               <div className="grid sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold mb-1">Especialidade *</label>
@@ -622,7 +652,15 @@ export const CrmPage: React.FC = () => {
             <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs">
               <p className="font-bold">Dados de Triagem Administrativa</p>
               <p>Assunto: <strong>{selectedLead.category}</strong></p>
+              {(selectedLead.city || selectedLead.state) && (
+                <p>Localidade: <strong>{selectedLead.city || '—'}{selectedLead.state ? `/${selectedLead.state}` : ''}</strong></p>
+              )}
               <p>Origem: {selectedLead.source} · Canal preferido: {selectedLead.preferredChannel || 'Não informado'}</p>
+              {(selectedLead.whatsappRef || selectedLead.utmSource) && (
+                <p className="font-mono text-[11px] text-slate-500">
+                  Rastreamento: {[selectedLead.whatsappRef && `ref:${selectedLead.whatsappRef}`, selectedLead.utmSource && `utm:${selectedLead.utmSource}`].filter(Boolean).join(' · ')}
+                </p>
+              )}
               {selectedLead.inssRequested && (
                 <p>Pedido no INSS: {selectedLead.inssRequested} ({selectedLead.inssStatus || 'Sem status'})</p>
               )}

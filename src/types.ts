@@ -30,6 +30,12 @@ export type LandingTemplate = 'previdenciario' | 'trabalhista' | 'institucional'
 export type AssistantType = 'previdenciario' | 'trabalhista' | 'agencia';
 export type LgpdRequestType = 'consentimento' | 'acesso' | 'correcao' | 'exclusao';
 export type SubscriptionStatus = 'ativa' | 'pendente' | 'cancelada' | 'trial';
+export type InboundChannel =
+  | 'tira_duvidas'
+  | 'whatsapp_link'
+  | 'landing_page'
+  | 'formulario_interno'
+  | 'manual';
 
 export interface UserProfile {
   uid: string;
@@ -98,7 +104,53 @@ export interface Lead {
   employmentActive?: string;
   employmentPeriod?: string;
   hasLawsuit?: string;
+  city?: string;
+  state?: string;
+  inboundChannel?: InboundChannel;
+  whatsappRef?: string;
+  utmSource?: string;
+  utmCampaign?: string;
   createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface TrackedLink {
+  id: string;
+  orgId: string;
+  code: string;
+  title: string;
+  officeName: string;
+  legalArea: string;
+  topic: string;
+  city: string;
+  state: string;
+  whatsappPhone: string;
+  prefilledMessage: string;
+  clicksCount: number;
+  active: boolean;
+  createdBy: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface PublicInquiry {
+  id: string;
+  orgId?: string;
+  fullName: string;
+  whatsapp: string;
+  email?: string;
+  city: string;
+  state: string;
+  legalArea: string;
+  topic: string;
+  question: string;
+  aiClaritySummary?: string;
+  sourceChannel: 'tira_duvidas_viral' | 'whatsapp_rastreado' | 'busca_regional';
+  referralCode?: string;
+  utmSource?: string;
+  consentAccepted: boolean;
+  status: 'novo' | 'em_triagem' | 'convertido_crm';
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -310,6 +362,160 @@ export const CHANNEL_LABELS: Record<CampaignChannel, string> = {
   organico: 'Busca Orgânica / SEO',
   indicacao: 'Indicação',
   whatsapp: 'WhatsApp Institucional',
+};
+
+export const INBOUND_CHANNEL_LABELS: Record<InboundChannel, string> = {
+  tira_duvidas: 'Tira-Dúvidas Viral',
+  whatsapp_link: 'WhatsApp Rastreado',
+  landing_page: 'Landing Page',
+  formulario_interno: 'Triagem Interna',
+  manual: 'Cadastro Manual',
+};
+
+export interface BroadLegalAreaConfig {
+  id: string;
+  label: string;
+  specialty: LegalSpecialty;
+  topics: string[];
+  samplePain: string;
+}
+
+export const BROAD_LEGAL_AREAS: BroadLegalAreaConfig[] = [
+  {
+    id: 'previdenciario',
+    label: 'Direito Previdenciário (INSS)',
+    specialty: 'previdenciario',
+    topics: [
+      'Auxílio-doença / Incapacidade negado',
+      'Aposentadoria por idade ou tempo',
+      'BPC/LOAS (Idoso ou PcD)',
+      'Pensão por morte',
+      'Revisão de benefício / CNIS',
+      'Aposentadoria especial (insalubridade)',
+    ],
+    samplePain: 'Tive meu benefício por incapacidade indeferido no INSS mesmo com laudos médicos.',
+  },
+  {
+    id: 'trabalhista',
+    label: 'Direito Trabalhista',
+    specialty: 'trabalhista',
+    topics: [
+      'Rescisão e verbas rescisórias atrasadas',
+      'Trabalho sem carteira assinada (vínculo)',
+      'Horas extras e adicional noturno',
+      'Acidente de trabalho ou doença ocupacional',
+      'FGTS não depositado / Rescisão indireta',
+      'Assédio moral ou cobrança abusiva',
+    ],
+    samplePain: 'Fui demitido sem justa causa e a empresa não pagou as verbas rescisórias nem o FGTS.',
+  },
+  {
+    id: 'consumidor',
+    label: 'Direito do Consumidor',
+    specialty: 'outros',
+    topics: [
+      'Negativação indevida (SPC/Serasa)',
+      'Voo cancelado ou extravio de bagagem',
+      'Corte indevido de energia ou água',
+      'Compra online não entregue / Golpe Pix',
+      'Cobrança abusiva de telefonia ou banco',
+    ],
+    samplePain: 'Colocaram meu nome no Serasa por uma dívida que eu já paguei ou não reconheço.',
+  },
+  {
+    id: 'saude',
+    label: 'Direito à Saúde e Planos',
+    specialty: 'outros',
+    topics: [
+      'Negativa de cirurgia ou exame pelo plano',
+      'Reajuste abusivo de mensalidade',
+      'Medicamento de alto custo (Plano ou SUS)',
+      'Terapias TEA / Autismo negadas',
+      'Cancelamento unilateral do plano',
+    ],
+    samplePain: 'O plano de saúde negou um exame/cirurgia urgente mesmo com pedido do médico.',
+  },
+  {
+    id: 'familia',
+    label: 'Direito de Família e Sucessões',
+    specialty: 'outros',
+    topics: [
+      'Pensão alimentícia (pedido ou revisão)',
+      'Divórcio consensual ou litigioso',
+      'Guarda de filhos e convivência',
+      'Inventário e partilha de bens',
+      'Reconhecimento de união estável',
+    ],
+    samplePain: 'Preciso entender como funciona o pedido ou revisão de pensão alimentícia e guarda.',
+  },
+  {
+    id: 'bancario',
+    label: 'Direito Bancário e Contratos',
+    specialty: 'outros',
+    topics: [
+      'Empréstimo consignado não autorizado',
+      'Superendividamento e revisão de juros',
+      'Bloqueio indevido de conta bancária',
+      'Fraude em cartão de crédito ou boleto',
+      'Busca e apreensão de veículo',
+    ],
+    samplePain: 'Estão descontando no meu benefício um empréstimo consignado que eu não contratei.',
+  },
+  {
+    id: 'imobiliario',
+    label: 'Direito Imobiliário e Cível',
+    specialty: 'outros',
+    topics: [
+      'Atraso na entrega de imóvel na planta',
+      'Problemas com aluguel, despejo ou caução',
+      'Regularização de imóvel e usucapião',
+      'Distrato imobiliário e devolução de valores',
+      'Conflitos de condomínio ou vizinhança',
+    ],
+    samplePain: 'A construtora atrasou a entrega do imóvel e quero saber quais documentos reunir.',
+  },
+  {
+    id: 'empresarial',
+    label: 'Direito Empresarial / MEI',
+    specialty: 'outros',
+    topics: [
+      'Cobrança de contratos e inadimplência',
+      'Defesa trabalhista preventiva para empresas',
+      'Revisão de contratos comerciais e societários',
+      'Registro de marca e proteção de negócio',
+    ],
+    samplePain: 'Preciso estruturar contratos comerciais e prevenir riscos trabalhistas na minha empresa.',
+  },
+];
+
+export const BRAZIL_STATES_CITIES: Record<string, { name: string; cities: string[] }> = {
+  SP: { name: 'São Paulo', cities: ['São Paulo', 'Campinas', 'Guarulhos', 'Santos', 'Ribeirão Preto', 'Sorocaba', 'São José dos Campos', 'Osasco'] },
+  RJ: { name: 'Rio de Janeiro', cities: ['Rio de Janeiro', 'Niterói', 'Duque de Caxias', 'Nova Iguaçu', 'Campos dos Goytacazes', 'Petrópolis'] },
+  MG: { name: 'Minas Gerais', cities: ['Belo Horizonte', 'Uberlândia', 'Contagem', 'Juiz de Fora', 'Betim', 'Montes Claros'] },
+  PR: { name: 'Paraná', cities: ['Curitiba', 'Londrina', 'Maringá', 'Ponta Grossa', 'Cascavel', 'Foz do Iguaçu'] },
+  RS: { name: 'Rio Grande do Sul', cities: ['Porto Alegre', 'Caxias do Sul', 'Canoas', 'Pelotas', 'Santa Maria', 'Novo Hamburgo'] },
+  SC: { name: 'Santa Catarina', cities: ['Florianópolis', 'Joinville', 'Blumenau', 'Balneário Camboriú', 'Chapecó', 'Itajaí'] },
+  BA: { name: 'Bahia', cities: ['Salvador', 'Feira de Santana', 'Vitória da Conquista', 'Camaçari', 'Ilhéus'] },
+  PE: { name: 'Pernambuco', cities: ['Recife', 'Jaboatão dos Guararapes', 'Olinda', 'Caruaru', 'Petrolina'] },
+  CE: { name: 'Ceará', cities: ['Fortaleza', 'Caucaia', 'Juazeiro do Norte', 'Sobral'] },
+  DF: { name: 'Distrito Federal', cities: ['Brasília', 'Taguatinga', 'Águas Claras', 'Ceilândia'] },
+  GO: { name: 'Goiás', cities: ['Goiânia', 'Aparecida de Goiânia', 'Anápolis', 'Rio Verde'] },
+  ES: { name: 'Espírito Santo', cities: ['Vitória', 'Vila Velha', 'Serra', 'Cariacica'] },
+  PA: { name: 'Pará', cities: ['Belém', 'Ananindeua', 'Santarém', 'Marabá'] },
+  AM: { name: 'Amazonas', cities: ['Manaus', 'Parintins', 'Itacoatiara'] },
+  MT: { name: 'Mato Grosso', cities: ['Cuiabá', 'Várzea Grande', 'Rondonópolis', 'Sinop'] },
+  MS: { name: 'Mato Grosso do Sul', cities: ['Campo Grande', 'Dourados', 'Três Lagoas'] },
+  MA: { name: 'Maranhão', cities: ['São Luís', 'Imperatriz', 'Caxias'] },
+  PB: { name: 'Paraíba', cities: ['João Pessoa', 'Campina Grande', 'Patos'] },
+  RN: { name: 'Rio Grande do Norte', cities: ['Natal', 'Mossoró', 'Parnamirim'] },
+  AL: { name: 'Alagoas', cities: ['Maceió', 'Arapiraca'] },
+  SE: { name: 'Sergipe', cities: ['Aracaju', 'Nossa Senhora do Socorro'] },
+  PI: { name: 'Piauí', cities: ['Teresina', 'Parnaíba'] },
+  TO: { name: 'Tocantins', cities: ['Palmas', 'Araguaína'] },
+  RO: { name: 'Rondônia', cities: ['Porto Velho', 'Ji-Paraná'] },
+  AC: { name: 'Acre', cities: ['Rio Branco', 'Cruzeiro do Sul'] },
+  AP: { name: 'Amapá', cities: ['Macapá', 'Santana'] },
+  RR: { name: 'Roraima', cities: ['Boa Vista'] },
 };
 
 export const DEFAULT_PLANS: PlanConfig[] = [

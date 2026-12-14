@@ -18,6 +18,7 @@ import {
   Menu,
   Moon,
   Plus,
+  Radar,
   Search,
   Settings,
   Shield,
@@ -33,6 +34,7 @@ import { PlanId, ROLE_LABELS } from '../../types';
 
 const NAV_ITEMS = [
   { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/app/rastreamento', label: 'Radar & Pedidos', icon: Radar },
   { to: '/app/contatos', label: 'Contatos (CRM)', icon: Users },
   { to: '/app/previdenciario', label: 'Previdenciário', icon: ShieldCheck },
   { to: '/app/trabalhista', label: 'Trabalhista', icon: Briefcase },
@@ -56,6 +58,7 @@ export const OfficeShell: React.FC = () => {
     selectOrg,
     leads,
     tasks,
+    publicInquiries,
     theme,
     toggleTheme,
     signInWithGoogle,
@@ -139,6 +142,7 @@ export const OfficeShell: React.FC = () => {
 
   const pendingTasks = tasks.filter((t) => t.status === 'pendente');
   const newLeadsCount = leads.filter((l) => l.status === 'novo_contato').length;
+  const newInquiriesCount = publicInquiries.filter((i) => i.status === 'novo').length;
   const searchMatches =
     searchTerm.trim().length >= 2
       ? leads
@@ -371,9 +375,9 @@ export const OfficeShell: React.FC = () => {
                 aria-label="Notificações"
               >
                 <Bell className="w-4 h-4" />
-                {pendingTasks.length + newLeadsCount > 0 && (
+                {pendingTasks.length + newLeadsCount + newInquiriesCount > 0 && (
                   <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-[10px] font-bold text-white flex items-center justify-center tabular-nums">
-                    {Math.min(99, pendingTasks.length + newLeadsCount)}
+                    {Math.min(99, pendingTasks.length + newLeadsCount + newInquiriesCount)}
                   </span>
                 )}
               </button>
@@ -390,6 +394,17 @@ export const OfficeShell: React.FC = () => {
                     </button>
                   </div>
                   <div className="space-y-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifOpen(false);
+                        navigate('/app/rastreamento');
+                      }}
+                      className="w-full text-left p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <p className="font-semibold">{newInquiriesCount} pedido(s) no Tira-Dúvidas</p>
+                      <p className="text-slate-500 dark:text-slate-400">Aguardando envio para o CRM e retorno no WhatsApp.</p>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {

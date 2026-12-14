@@ -128,7 +128,7 @@ service cloud.firestore {
 
     function isValidLead(data, orgId) {
       return data.keys().hasAll(['orgId', 'fullName', 'specialty', 'category', 'status', 'source', 'consentAccepted', 'createdBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['orgId', 'fullName', 'phone', 'email', 'specialty', 'category', 'status', 'source', 'campaignId', 'assigneeId', 'assigneeName', 'tags', 'notes', 'triageSummary', 'preferredChannel', 'consentAccepted', 'inssRequested', 'inssStatus', 'employmentActive', 'employmentPeriod', 'hasLawsuit', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orgId', 'fullName', 'phone', 'email', 'specialty', 'category', 'status', 'source', 'campaignId', 'assigneeId', 'assigneeName', 'tags', 'notes', 'triageSummary', 'preferredChannel', 'consentAccepted', 'inssRequested', 'inssStatus', 'employmentActive', 'employmentPeriod', 'hasLawsuit', 'city', 'state', 'inboundChannel', 'whatsappRef', 'utmSource', 'utmCampaign', 'createdBy', 'createdAt', 'updatedAt']) &&
         data.orgId is string && data.orgId == orgId &&
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 160 &&
         isValidOptionalString(data, 'phone', 40) &&
@@ -150,9 +150,54 @@ service cloud.firestore {
         isValidOptionalString(data, 'employmentActive', 40) &&
         isValidOptionalString(data, 'employmentPeriod', 120) &&
         isValidOptionalString(data, 'hasLawsuit', 40) &&
+        isValidOptionalString(data, 'city', 100) &&
+        isValidOptionalString(data, 'state', 4) &&
+        (!('inboundChannel' in data) || data.inboundChannel in ['tira_duvidas', 'whatsapp_link', 'landing_page', 'formulario_interno', 'manual']) &&
+        isValidOptionalString(data, 'whatsappRef', 80) &&
+        isValidOptionalString(data, 'utmSource', 80) &&
+        isValidOptionalString(data, 'utmCampaign', 100) &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidTrackedLink(data, orgId) {
+      return data.keys().hasAll(['code', 'orgId', 'officeName', 'title', 'legalArea', 'topic', 'city', 'state', 'whatsappPhone', 'prefilledMessage', 'clicksCount', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'orgId', 'officeName', 'title', 'legalArea', 'topic', 'city', 'state', 'whatsappPhone', 'prefilledMessage', 'clicksCount', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isValidSlug(data.code) &&
+        data.orgId is string && data.orgId == orgId &&
+        data.officeName is string && data.officeName.size() >= 2 && data.officeName.size() <= 160 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+        data.legalArea is string && data.legalArea.size() >= 2 && data.legalArea.size() <= 80 &&
+        data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 140 &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 100 &&
+        data.state is string && data.state.size() == 2 &&
+        data.whatsappPhone is string && data.whatsappPhone.size() >= 10 && data.whatsappPhone.size() <= 20 && data.whatsappPhone.matches('^[0-9]+$') &&
+        data.prefilledMessage is string && data.prefilledMessage.size() >= 5 && data.prefilledMessage.size() <= 500 &&
+        data.clicksCount is number && data.clicksCount >= 0 &&
+        data.active is bool &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicInquiry(data) {
+      return data.keys().hasAll(['fullName', 'whatsapp', 'city', 'state', 'legalArea', 'topic', 'question', 'originRef', 'consentAccepted', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['orgId', 'fullName', 'whatsapp', 'email', 'city', 'state', 'legalArea', 'topic', 'question', 'aiClaritySummary', 'originRef', 'consentAccepted', 'status', 'createdAt']) &&
+        isValidOptionalString(data, 'orgId', 128) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 160 &&
+        data.whatsapp is string && data.whatsapp.size() >= 8 && data.whatsapp.size() <= 40 &&
+        isValidOptionalString(data, 'email', 200) &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 100 &&
+        data.state is string && data.state.size() == 2 &&
+        data.legalArea is string && data.legalArea.size() >= 2 && data.legalArea.size() <= 80 &&
+        data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 140 &&
+        data.question is string && data.question.size() >= 5 && data.question.size() <= 2000 &&
+        isValidOptionalString(data, 'aiClaritySummary', 4000) &&
+        data.originRef is string && data.originRef.size() >= 2 && data.originRef.size() <= 120 &&
+        data.consentAccepted == true &&
+        data.status in ['novo', 'convertido_crm', 'arquivado'] &&
+        data.createdAt is timestamp;
     }
 
     function isValidTask(data, orgId) {
@@ -435,7 +480,7 @@ service cloud.firestore {
           (
             isSuperAdmin() ||
             (isOrgOperator(orgId) && existing().status != 'encerrado' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-            (isOrgOperator(orgId) && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'email', 'specialty', 'category', 'status', 'source', 'campaignId', 'assigneeId', 'assigneeName', 'tags', 'notes', 'triageSummary', 'preferredChannel', 'inssRequested', 'inssStatus', 'employmentActive', 'employmentPeriod', 'hasLawsuit', 'updatedAt']))
+            (isOrgOperator(orgId) && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'email', 'specialty', 'category', 'status', 'source', 'campaignId', 'assigneeId', 'assigneeName', 'tags', 'notes', 'triageSummary', 'preferredChannel', 'inssRequested', 'inssStatus', 'employmentActive', 'employmentPeriod', 'hasLawsuit', 'city', 'state', 'inboundChannel', 'whatsappRef', 'utmSource', 'utmCampaign', 'updatedAt']))
           );
         allow delete: if isVerifiedUser() && isValidId(orgId) && isValidId(leadId) && (isSuperAdmin() || isOrgAdmin(orgId));
       }
@@ -555,6 +600,30 @@ service cloud.firestore {
           (isSuperAdmin() || isOrgActiveMember(orgId));
         allow update, delete: if false;
       }
+
+      // Tracked WhatsApp & Regional Tira-Dúvidas Links
+      match /trackedLinks/{linkId} {
+        allow get: if isVerifiedUser() && isValidId(orgId) && isValidId(linkId) && (isSuperAdmin() || isOrgActiveMember(orgId));
+        allow list: if isVerifiedUser() && (isSuperAdmin() || (isOrgActiveMember(orgId) && resource.data.orgId == orgId));
+        allow create: if isVerifiedUser() && isValidId(orgId) && isValidId(linkId) &&
+          isValidTrackedLink(incoming(), orgId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isSuperAdmin() || isOrgOperator(orgId));
+        allow update: if isValidId(orgId) && isValidId(linkId) &&
+          isValidTrackedLink(incoming(), orgId) &&
+          incoming().orgId == existing().orgId &&
+          incoming().code == existing().code &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (
+            (isVerifiedUser() && (isSuperAdmin() || isOrgOperator(orgId)) && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'legalArea', 'topic', 'city', 'state', 'whatsappPhone', 'prefilledMessage', 'active', 'clicksCount', 'updatedAt'])) ||
+            (existing().active == true && incoming().diff(existing()).affectedKeys().hasOnly(['clicksCount', 'updatedAt']) && incoming().clicksCount == existing().clicksCount + 1)
+          );
+        allow delete: if isVerifiedUser() && isValidId(orgId) && isValidId(linkId) && (isSuperAdmin() || isOrgAdmin(orgId));
+      }
     }
 
     // -------------------------------------------------------------------------
@@ -620,6 +689,53 @@ service cloud.firestore {
         isValidPlatformSettings(incoming()) &&
         incoming().updatedAt == request.time;
       allow delete: if false;
+    }
+
+    match /publicTrackedLinks/{code} {
+      allow get: if isValidSlug(code) && resource.data.active == true;
+      allow list: if false;
+      allow create: if isVerifiedUser() && isValidSlug(code) &&
+        isValidTrackedLink(incoming(), incoming().orgId) &&
+        incoming().code == code &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isSuperAdmin() || isOrgOperator(incoming().orgId));
+      allow update: if isValidSlug(code) &&
+        isValidTrackedLink(incoming(), existing().orgId) &&
+        incoming().orgId == existing().orgId &&
+        incoming().code == code &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isVerifiedUser() && (isSuperAdmin() || isOrgOperator(existing().orgId))) ||
+          (existing().active == true && incoming().diff(existing()).affectedKeys().hasOnly(['clicksCount', 'updatedAt']) && incoming().clicksCount == existing().clicksCount + 1)
+        );
+      allow delete: if isVerifiedUser() && isValidSlug(code) && (isSuperAdmin() || isOrgAdmin(resource.data.orgId));
+    }
+
+    match /publicInquiries/{inquiryId} {
+      allow create: if isValidId(inquiryId) &&
+        isValidPublicInquiry(incoming()) &&
+        incoming().status == 'novo' &&
+        incoming().createdAt == request.time;
+      allow get: if isVerifiedUser() && isValidId(inquiryId) && (
+        isSuperAdmin() ||
+        ('orgId' in resource.data && isOrgActiveMember(resource.data.orgId))
+      );
+      allow list: if isVerifiedUser() && (
+        isSuperAdmin() ||
+        ('orgId' in resource.data && isOrgActiveMember(resource.data.orgId))
+      );
+      allow update: if isVerifiedUser() && isValidId(inquiryId) &&
+        isValidPublicInquiry(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+        (
+          isSuperAdmin() ||
+          ('orgId' in existing() && isOrgOperator(existing().orgId))
+        );
+      allow delete: if isSuperAdmin() && isValidId(inquiryId);
     }
   }
 }

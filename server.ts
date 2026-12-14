@@ -298,6 +298,193 @@ app.post('/api/ai/assist', rateLimit(30, 60 * 1000), async (req: Request, res: R
 });
 
 // -----------------------------------------------------------------------------
+// 4B. PUBLIC EDUCATIONAL TIRA-DÚVIDAS CLARITY ENDPOINT (VIRAL LEAD HOOK)
+// -----------------------------------------------------------------------------
+app.post('/api/ai/tira-duvidas', rateLimit(25, 60 * 1000), async (req: Request, res: Response) => {
+  const { legalArea, topic, city, state, question } = req.body ?? {};
+  if (typeof legalArea !== 'string' || legalArea.trim().length < 2 || legalArea.length > 100) {
+    return res.status(400).json({ error: 'Selecione uma área jurídica válida.' });
+  }
+  if (typeof topic !== 'string' || topic.trim().length < 2 || topic.length > 140) {
+    return res.status(400).json({ error: 'Selecione um assunto específico válido.' });
+  }
+  if (typeof question !== 'string' || question.trim().length < 8 || question.length > 1200) {
+    return res.status(400).json({ error: 'Descreva sua dúvida com pelo menos 8 caracteres.' });
+  }
+
+  const cleanCity = typeof city === 'string' && city.trim() ? city.trim().slice(0, 100) : 'Brasil';
+  const cleanState = typeof state === 'string' && state.trim() ? state.trim().toUpperCase().slice(0, 4) : '';
+  const locationLabel = cleanState ? `${cleanCity}/${cleanState}` : cleanCity;
+
+  const systemInstruction = `Você é o Guia Educativo "Tira-Dúvidas Jurídico" da plataforma JURÍDICO LEADS AI no Brasil.
+REGRAS ÉTICAS INVIOLÁVEIS (OAB PROVIMENTO 205/2021 E LGPD):
+- Forneça CLAREZA EDUCATIVA clara, humana, empática e acessível em português do Brasil sobre o tema perguntado.
+- NUNCA emita parecer jurídico definitivo, nunca garanta ganho de causa, nunca calcule valores de indenização ou benefício como certeza.
+- Responda estritamente em JSON válido no formato solicitado, sem markdown extra fora do JSON.
+- Sempre enfatize que a avaliação individual do caso depende de consulta com advogado(a) inscrito(a) na OAB.`;
+
+  const prompt = `Localidade informada: ${locationLabel}
+Área Jurídica: ${legalArea.trim()}
+Assunto Específico: ${topic.trim()}
+Dúvida/Dor do cidadão: "${question.trim()}"
+
+Retorne EXCLUSIVAMENTE um objeto JSON com as chaves exatas:
+{
+  "overview": "Explicação educativa clara em 2 parágrafos curtos sobre como a lei brasileira normalmente trata esse assunto e o que traz clareza imediata para quem passa por essa dor.",
+  "documents": ["Lista de 4 a 5 documentos ou provas comuns que ajudam a organizar o caso antes de falar com um advogado"],
+  "attentionPoints": ["Lista de 3 a 4 pontos de atenção, prazos gerais ou cuidados importantes sem promessa de resultado"],
+  "lawyerQuestions": ["3 perguntas inteligentes e objetivas que a pessoa pode levar para uma avaliação profissional em ${locationLabel}"],
+  "viralWhatsappText": "Mensagem curta (máx 260 caracteres), educativa e amigável para a pessoa compartilhar esse Tira-Dúvidas com amigos/familiares no WhatsApp que tenham a mesma dúvida.",
+  "oabNotice": "Aviso educativo obrigatório informando que o conteúdo é informativo e não substitui consulta com advogado(a) da OAB."
+}`;
+
+  try {
+    const model = 'gemini-4-hydrogen';
+    const response = await aiClient.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+    const raw = (response.text ?? '').trim();
+    const parsed = JSON.parse(raw);
+    return res.json({
+      clarity: {
+        overview: String(parsed.overview || ''),
+        documents: Array.isArray(parsed.documents) ? parsed.documents.map(String).slice(0, 6) : [],
+        attentionPoints: Array.isArray(parsed.attentionPoints) ? parsed.attentionPoints.map(String).slice(0, 5) : [],
+        lawyerQuestions: Array.isArray(parsed.lawyerQuestions) ? parsed.lawyerQuestions.map(String).slice(0, 4) : [],
+        viralWhatsappText: String(parsed.viralWhatsappText || ''),
+        oabNotice:
+          String(parsed.oabNotice || '') ||
+          'Conteúdo exclusivamente educativo e informativo. Não constitui parecer jurídico nem promessa de resultado. Consulte um(a) advogado(a) inscrito(a) na OAB.',
+      },
+      locationLabel,
+      modelUsed: model,
+      generatedAt: new Date().toISOString(),
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Erro ao gerar clareza educativa.';
+    console.error('Gemini Tira-Dúvidas Error:', message);
+    return res.status(502).json({ error: `Falha ao gerar resposta educativa: ${message}` });
+  }
+});
+
+// -----------------------------------------------------------------------------
+// 4C. RADAR NINJA DE DORES & DEMANDA REGIONAL (GOOGLE SEARCH GROUNDING)
+// -----------------------------------------------------------------------------
+app.post('/api/ai/radar-demanda', rateLimit(20, 60 * 1000), async (req: Request, res: Response) => {
+  const { legalArea, topic, city, state, painFocus } = req.body ?? {};
+  if (typeof legalArea !== 'string' || legalArea.trim().length < 2 || legalArea.length > 100) {
+    return res.status(400).json({ error: 'Área jurídica obrigatória.' });
+  }
+  if (typeof city !== 'string' || city.trim().length < 2 || city.length > 100) {
+    return res.status(400).json({ error: 'Informe a cidade para o radar regional.' });
+  }
+
+  const cleanArea = legalArea.trim();
+  const cleanTopic = typeof topic === 'string' && topic.trim() ? topic.trim().slice(0, 140) : cleanArea;
+  const cleanCity = city.trim().slice(0, 100);
+  const cleanState = typeof state === 'string' && state.trim() ? state.trim().toUpperCase().slice(0, 4) : '';
+  const cleanPain = typeof painFocus === 'string' ? painFocus.trim().slice(0, 240) : '';
+  const locationLabel = cleanState ? `${cleanCity}, ${cleanState}` : cleanCity;
+
+  const systemInstruction = `Você é o Radar de Inteligência de Demanda Jurídica do JURÍDICO LEADS AI.
+Sua função é pesquisar sinais públicos reais na web (usando Google Search) sobre as principais DORES, PROBLEMAS RECORRENTES e DÚVIDAS que cidadãos em "${locationLabel}" estão enfrentando no tema "${cleanArea} — ${cleanTopic}".
+REGRAS ÉTICAS E LEGAIS (LGPD E OAB PROVIMENTO 205/2021):
+- NUNCA exponha, invente ou colete dados pessoais privados (CPF, telefone pessoal, endereço residencial) de terceiros.
+- Foque em inteligência de mercado, padrões de busca de alta intenção, notícias/problemas locais públicos, órgãos/serviços que geram dúvidas na região e ganchos educativos éticos (Tira-Dúvidas) para que pessoas com essa dor procurem voluntariamente o escritório.
+- Responda em Português do Brasil bem estruturado com títulos claros em Markdown:
+  ## 1. Mapa das Dores Reais na Região (${locationLabel})
+  ## 2. Frases de Busca de Alta Intenção (O que as pessoas digitam quando têm essa dor)
+  ## 3. Onde as Pessoas Procuram Ajuda Publicamente (Canais Éticos & Comunidades)
+  ## 4. Gancho Viral "Tira-Dúvidas" Pronto para WhatsApp e Redes Sociais
+  ## 5. Checklist de Clareza Rápida para Converter Pedidos em Consultas`;
+
+  const prompt = `Pesquise sinais públicos atuais e contexto local sobre demandas e dúvidas jurídicas em ${locationLabel} (Brasil) envolvendo:
+- Área: ${cleanArea}
+- Assunto específico: ${cleanTopic}
+${cleanPain ? `- Dor específica informada pelo escritório: ${cleanPain}` : ''}
+
+Entregue um dossiê estratégico de alta precisão para o escritório entender exatamente quais dores as pessoas dessa cidade estão tentando resolver agora e como atrair pedidos voluntários via Tira-Dúvidas educativo e WhatsApp rastreado de forma 100% legal.`;
+
+  // Build deterministic ethical public search queries (100% legal open-web OSINT)
+  const qBase = `${cleanTopic} ${cleanCity} ${cleanState}`.trim();
+  const ethicalSearchLinks = [
+    {
+      label: 'Dúvidas abertas em Fóruns e Comunidades',
+      platform: 'Busca Web Aberta',
+      query: `"${cleanTopic}" "${cleanCity}" (dúvida OR ajuda OR "o que fazer")`,
+      url: `https://www.google.com/search?q=${encodeURIComponent(`"${cleanTopic}" "${cleanCity}" (dúvida OR ajuda OR "o que fazer")`)}`,
+    },
+    {
+      label: 'Reclamações públicas recentes na região',
+      platform: 'Reclame Aqui (Público)',
+      query: `site:reclameaqui.com.br "${cleanCity}" "${cleanTopic}"`,
+      url: `https://www.google.com/search?q=${encodeURIComponent(`site:reclameaqui.com.br "${cleanCity}" "${cleanTopic}"`)}`,
+    },
+    {
+      label: 'Notícias locais e ocorrências relevantes',
+      platform: 'Google Notícias',
+      query: `${qBase} ${cleanArea}`,
+      url: `https://www.google.com/search?tbm=nws&q=${encodeURIComponent(`${qBase} ${cleanArea}`)}`,
+    },
+    {
+      label: 'Discussões no Reddit / Jusbrasil (Aberto)',
+      platform: 'Comunidades Jurídicas',
+      query: `(site:reddit.com/r/ConselhosLegais OR site:jusbrasil.com.br) "${cleanTopic}" ${cleanCity}`,
+      url: `https://www.google.com/search?q=${encodeURIComponent(`(site:reddit.com/r/ConselhosLegais OR site:jusbrasil.com.br) "${cleanTopic}" ${cleanCity}`)}`,
+    },
+  ];
+
+  try {
+    const model = 'gemini-4-hydrogen';
+    const response = await aiClient.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        systemInstruction,
+        tools: [{ googleSearch: {} }],
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+
+    const reportText = response.text?.trim();
+    if (!reportText) {
+      return res.status(502).json({ error: 'Não foi possível gerar o dossiê regional agora.' });
+    }
+
+    const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+    const webSources: { title: string; uri: string }[] = [];
+    const seen = new Set<string>();
+    for (const chunk of rawChunks) {
+      const uri = chunk.web?.uri;
+      const title = chunk.web?.title;
+      if (uri && /^https?:\/\//i.test(uri) && !seen.has(uri)) {
+        seen.add(uri);
+        webSources.push({ title: title || uri, uri });
+      }
+    }
+
+    return res.json({
+      reportText,
+      webSources: webSources.slice(0, 10),
+      ethicalSearchLinks,
+      locationLabel,
+      modelUsed: model,
+      generatedAt: new Date().toISOString(),
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Erro ao executar o Radar de Demanda.';
+    console.error('Gemini Radar Error:', message);
+    return res.status(502).json({ error: `Falha ao consultar o Radar de Demanda: ${message}` });
+  }
+});
+
+// -----------------------------------------------------------------------------
 // 5. VITE DEV MIDDLEWARE / PRODUCTION STATIC SERVER
 // -----------------------------------------------------------------------------
 async function startServer() {

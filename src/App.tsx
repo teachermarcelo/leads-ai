@@ -5,8 +5,11 @@ import { AppProvider } from './contexts/AppContext';
 import { LandingSite } from './pages/LandingSite';
 import { LoginPage } from './pages/LoginPage';
 import { PublicLandingPage } from './pages/PublicLandingPage';
+import { TiraDuvidasPublicPage } from './pages/TiraDuvidasPublicPage';
+import { TrackedWhatsappRedirect } from './pages/TrackedWhatsappRedirect';
 import { OfficeShell } from './pages/office/OfficeShell';
 import { OfficeDashboard } from './pages/office/OfficeDashboard';
+import { TrackingRequestsPage } from './pages/office/TrackingRequestsPage';
 import { CrmPage } from './pages/office/CrmPage';
 import { SpecialtyTriagePage } from './pages/office/SpecialtyTriagePage';
 import { AiAssistantPage } from './pages/office/AiAssistantPage';
@@ -23,14 +26,17 @@ export default function App() {
       <BrowserRouter>
         <AppProvider>
           <Routes>
-            {/* Public Institutional Website & Published Landing Pages */}
+            {/* Public Institutional Website, Viral Tira-Dúvidas & Legal Tracked Links */}
             <Route path="/" element={<LandingSite />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/lp/:slug" element={<PublicLandingPage />} />
+            <Route path="/tira-duvidas" element={<TiraDuvidasPublicPage />} />
+            <Route path="/w/:code" element={<TrackedWhatsappRedirect />} />
 
             {/* Multi-Tenant Law Firm Workspace (/app) */}
             <Route path="/app" element={<OfficeShell />}>
               <Route index element={<OfficeDashboard />} />
+              <Route path="rastreamento" element={<TrackingRequestsPage />} />
               <Route path="contatos" element={<CrmPage />} />
               <Route path="previdenciario" element={<SpecialtyTriagePage specialty="previdenciario" />} />
               <Route path="trabalhista" element={<SpecialtyTriagePage specialty="trabalhista" />} />

@@ -39,9 +39,11 @@ import {
   PlanConfig,
   PlanId,
   PlatformSettings,
+  PublicInquiry,
   slugify,
   Subscription,
   TaskItem,
+  TrackedLink,
   UserProfile,
 } from '../types';
 
@@ -89,6 +91,8 @@ interface AppContextValue {
   aiInteractions: AiInteraction[];
   consents: ConsentRecord[];
   auditLogs: AuditLog[];
+  trackedLinks: TrackedLink[];
+  publicInquiries: PublicInquiry[];
   dataLoading: boolean;
   // Global SaaS collections
   plans: PlanConfig[];
@@ -124,6 +128,19 @@ interface AppContextValue {
   createLandingPage: (input: Omit<LandingPage, 'id' | 'orgId' | 'viewsCount' | 'submissionsCount' | 'createdBy' | 'createdAt' | 'updatedAt'>) => Promise<void>;
   updateLandingPage: (page: LandingPage, patch: Partial<LandingPage>) => Promise<void>;
   deleteLandingPage: (page: LandingPage) => Promise<void>;
+  createTrackedLink: (input: {
+    title: string;
+    legalArea: string;
+    topic: string;
+    city: string;
+    state: string;
+    whatsappPhone: string;
+    prefilledMessage: string;
+  }) => Promise<string | null>;
+  toggleTrackedLinkActive: (link: TrackedLink) => Promise<void>;
+  deleteTrackedLink: (link: TrackedLink) => Promise<void>;
+  convertInquiryToLead: (inquiry: PublicInquiry) => Promise<string | null>;
+  updateInquiryStatus: (inquiryId: string, status: PublicInquiry['status']) => Promise<void>;
   addMember: (input: { userId?: string; email: string; displayName: string; role: MemberRole }) => Promise<void>;
   updateMember: (memberId: string, patch: Partial<OrgMember>) => Promise<void>;
   recordConsent: (input: Omit<ConsentRecord, 'id' | 'orgId' | 'createdBy' | 'createdAt' | 'updatedAt'>) => Promise<void>;
@@ -181,6 +198,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [aiInteractions, setAiInteractions] = useState<AiInteraction[]>([]);
   const [consents, setConsents] = useState<ConsentRecord[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [trackedLinks, setTrackedLinks] = useState<TrackedLink[]>([]);
+  const [publicInquiries, setPublicInquiries] = useState<PublicInquiry[]>([]);
   const [dataLoading, setDataLoading] = useState(false);
 
   const [plans, setPlans] = useState<PlanConfig[]>(DEFAULT_PLANS);
@@ -265,6 +284,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setAiInteractions([]);
         setConsents([]);
         setAuditLogs([]);
+        setTrackedLinks([]);
+        setPublicInquiries([]);
         setAuthReady(true);
         return;
       }
@@ -359,6 +380,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setAiInteractions([]);
       setConsents([]);
       setAuditLogs([]);
+      setTrackedLinks([]);
+      setPublicInquiries([]);
       return;
     }
 
@@ -416,6 +439,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     subscribeCol<AiInteraction>('aiInteractions', setAiInteractions, 50);
     subscribeCol<ConsentRecord>('consents', setConsents, 80);
     subscribeCol<AuditLog>('auditLogs', setAuditLogs, 60);
+    subscribeCol<TrackedLink>('trackedLinks', setTrackedLinks, 80);
+
+    // Subscribe to public inquiries (Super Admin sees all; office members see org-scoped inquiries)
+    const inquiriesQuery = isSuperAdmin
+      ? query(collection(db, 'publicInquiries'), limit(120))
+      : query(collection(db, 'publicInquiries'), where('orgId', '==', activeOrgId), limit(120));
+
+    const unsubInquiries = onSnapshot(
+      inquiriesQuery,
+      (snap) => {
+        const list = snap.docs.map((d) => ({ ...d.data(), id: d.id } as PublicInquiry));
+        setPublicInquiries(list);
+      },
+      (err) => {
+        console.warn('Public inquiries subscription warning:', err);
+      }
+    );
+    unsubs.push(unsubInquiries);
 
     return () => {
       unsubs.forEach((fn) => fn());
@@ -684,6 +725,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (input.employmentActive) payload.employmentActive = input.employmentActive.slice(0, 40);
         if (input.employmentPeriod) payload.employmentPeriod = input.employmentPeriod.slice(0, 120);
         if (input.hasLawsuit) payload.hasLawsuit = input.hasLawsuit.slice(0, 40);
+        if (input.city) payload.city = input.city.trim().slice(0, 100);
+        if (input.state) payload.state = input.state.trim().toUpperCase().slice(0, 4);
+        if (input.inboundChannel) payload.inboundChannel = input.inboundChannel;
+        if (input.whatsappRef) payload.whatsappRef = input.whatsappRef.trim().slice(0, 120);
+        if (input.utmSource) payload.utmSource = input.utmSource.trim().slice(0, 100);
+        if (input.utmCampaign) payload.utmCampaign = input.utmCampaign.trim().slice(0, 100);
 
         await setDoc(doc(db, 'organizations', activeOrgId, 'leads', leadId), payload);
         if (input.consentAccepted) {
@@ -720,7 +767,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           'fullName', 'phone', 'email', 'specialty', 'category', 'status', 'source',
           'campaignId', 'assigneeId', 'assigneeName', 'tags', 'notes', 'triageSummary',
           'preferredChannel', 'inssRequested', 'inssStatus', 'employmentActive',
-          'employmentPeriod', 'hasLawsuit',
+          'employmentPeriod', 'hasLawsuit', 'city', 'state', 'inboundChannel',
+          'whatsappRef', 'utmSource', 'utmCampaign',
         ] as const;
         for (const k of allowed) {
           if (patch[k] !== undefined) clean[k] = patch[k];
@@ -961,6 +1009,143 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     },
     [user, activeOrgId, notify]
+  );
+
+  const createTrackedLink: AppContextValue['createTrackedLink'] = useCallback(
+    async (input) => {
+      if (!user || !activeOrgId) return null;
+      const org = organizations.find((o) => o.id === activeOrgId);
+      const digitsOnly = input.whatsappPhone.replace(/\D/g, '').slice(0, 20);
+      if (digitsOnly.length < 10) {
+        notify('error', 'Informe um número de WhatsApp válido com DDD (ex: 5511999999999).');
+        return null;
+      }
+      const normalizedPhone = digitsOnly.startsWith('55') ? digitsOnly : `55${digitsOnly}`;
+      const baseSlug = slugify(`${input.city}-${input.topic}`).slice(0, 28) || 'link';
+      const code = `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`;
+      try {
+        const payload = {
+          orgId: activeOrgId,
+          code,
+          title: input.title.trim().slice(0, 140),
+          officeName: (org?.name || 'Escritório Jurídico').slice(0, 140),
+          legalArea: input.legalArea.trim().slice(0, 100),
+          topic: input.topic.trim().slice(0, 140),
+          city: input.city.trim().slice(0, 100),
+          state: input.state.trim().toUpperCase().slice(0, 4),
+          whatsappPhone: normalizedPhone,
+          prefilledMessage: input.prefilledMessage.trim().slice(0, 500),
+          clicksCount: 0,
+          active: true,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        await setDoc(doc(db, 'organizations', activeOrgId, 'trackedLinks', code), payload);
+        await setDoc(doc(db, 'publicTrackedLinks', code), payload);
+        await logAudit(
+          activeOrgId,
+          'CRIAR_LINK_WHATSAPP',
+          'trackedLink',
+          `Link rastreado /w/${code} criado para ${payload.city}/${payload.state} (${payload.topic}).`,
+          code
+        );
+        notify('success', `Link rastreado /w/${code} criado com sucesso!`);
+        return code;
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `organizations/${activeOrgId}/trackedLinks/${code}`);
+      }
+    },
+    [user, activeOrgId, organizations, logAudit, notify]
+  );
+
+  const toggleTrackedLinkActive: AppContextValue['toggleTrackedLinkActive'] = useCallback(
+    async (link) => {
+      if (!user || !activeOrgId) return;
+      const nextActive = !link.active;
+      try {
+        await updateDoc(doc(db, 'organizations', activeOrgId, 'trackedLinks', link.id), {
+          active: nextActive,
+          updatedAt: serverTimestamp(),
+        });
+        await updateDoc(doc(db, 'publicTrackedLinks', link.code), {
+          active: nextActive,
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+        notify('info', nextActive ? 'Link rastreado reativado.' : 'Link rastreado pausado.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `organizations/${activeOrgId}/trackedLinks/${link.id}`);
+      }
+    },
+    [user, activeOrgId, notify]
+  );
+
+  const deleteTrackedLink: AppContextValue['deleteTrackedLink'] = useCallback(
+    async (link) => {
+      if (!user || !activeOrgId) return;
+      try {
+        await deleteDoc(doc(db, 'organizations', activeOrgId, 'trackedLinks', link.id));
+        await deleteDoc(doc(db, 'publicTrackedLinks', link.code)).catch(() => undefined);
+        notify('info', 'Link rastreado excluído.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `organizations/${activeOrgId}/trackedLinks/${link.id}`);
+      }
+    },
+    [user, activeOrgId, notify]
+  );
+
+  const updateInquiryStatus: AppContextValue['updateInquiryStatus'] = useCallback(
+    async (inquiryId, status) => {
+      if (!user) return;
+      try {
+        await updateDoc(doc(db, 'publicInquiries', inquiryId), {
+          status,
+          updatedAt: serverTimestamp(),
+        });
+        notify('success', 'Status do pedido atualizado.');
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `publicInquiries/${inquiryId}`);
+      }
+    },
+    [user, notify]
+  );
+
+  const convertInquiryToLead: AppContextValue['convertInquiryToLead'] = useCallback(
+    async (inquiry) => {
+      if (!user || !activeOrgId) return null;
+      const lowerArea = inquiry.legalArea.toLowerCase();
+      const specialty = lowerArea.includes('previd')
+        ? 'previdenciario'
+        : lowerArea.includes('trabalh')
+        ? 'trabalhista'
+        : 'outros';
+      const leadId = await createLead({
+        fullName: inquiry.fullName,
+        phone: inquiry.whatsapp,
+        email: inquiry.email,
+        specialty,
+        category: `${inquiry.legalArea} — ${inquiry.topic}`.slice(0, 120),
+        status: 'novo_contato',
+        source: `Tira-Dúvidas (${inquiry.city}/${inquiry.state})`,
+        city: inquiry.city,
+        state: inquiry.state,
+        inboundChannel: inquiry.sourceChannel === 'whatsapp_rastreado' ? 'whatsapp_link' : 'tira_duvidas',
+        whatsappRef: inquiry.referralCode || 'tira_duvidas_publico',
+        utmSource: inquiry.utmSource || 'organico_viral',
+        preferredChannel: 'WhatsApp',
+        notes: `Dúvida / Dor registrada: ${inquiry.question}`,
+        triageSummary: inquiry.aiClaritySummary,
+        consentAccepted: inquiry.consentAccepted,
+      });
+      if (leadId) {
+        await updateDoc(doc(db, 'publicInquiries', inquiry.id), {
+          status: 'convertido_crm',
+          updatedAt: serverTimestamp(),
+        }).catch(() => undefined);
+      }
+      return leadId;
+    },
+    [user, activeOrgId, createLead]
   );
 
   const addMember: AppContextValue['addMember'] = useCallback(
@@ -1210,6 +1395,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         category: 'Aposentadoria por idade',
         status: 'novo_contato',
         source: 'Landing Page Previdenciária',
+        city: 'São Paulo',
+        state: 'SP',
+        inboundChannel: 'landing_page',
+        utmSource: 'google_ads',
         preferredChannel: 'WhatsApp',
         inssRequested: 'Sim',
         inssStatus: 'Negado',
@@ -1228,7 +1417,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         specialty: 'trabalhista',
         category: 'Verbas rescisórias',
         status: 'em_atendimento',
-        source: 'Google Ads (Manual)',
+        source: 'Tira-Dúvidas Viral (Campinas/SP)',
+        city: 'Campinas',
+        state: 'SP',
+        inboundChannel: 'tira_duvidas',
+        whatsappRef: 'wa_viral_campinas',
+        utmSource: 'whatsapp_share',
         preferredChannel: 'Telefone',
         employmentActive: 'Não',
         employmentPeriod: '2021 a 2026',
@@ -1247,7 +1441,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         specialty: 'previdenciario',
         category: 'Benefício por incapacidade',
         status: 'aguardando_analise',
-        source: 'Indicação',
+        source: 'WhatsApp Rastreado (Santos/SP)',
+        city: 'Santos',
+        state: 'SP',
+        inboundChannel: 'whatsapp_link',
+        whatsappRef: 'santos-inss-2026',
         inssRequested: 'Sim',
         inssStatus: 'Aguardando perícia',
         consentAccepted: true,
@@ -1375,6 +1573,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         aiInteractions,
         consents,
         auditLogs,
+        trackedLinks,
+        publicInquiries,
         dataLoading,
         plans,
         subscriptions,
@@ -1398,6 +1598,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         createLandingPage,
         updateLandingPage,
         deleteLandingPage,
+        createTrackedLink,
+        toggleTrackedLinkActive,
+        deleteTrackedLink,
+        convertInquiryToLead,
+        updateInquiryStatus,
         addMember,
         updateMember,
         recordConsent,

@@ -198,6 +198,12 @@ export const LandingSite: React.FC = () => {
                 Conhecer a plataforma
                 <ArrowRight className="w-4 h-4" />
               </Link>
+              <Link
+                to="/tira-duvidas"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-lg border border-[#C6A15B]/60 text-[#E6C684] font-semibold text-sm hover:bg-[#C6A15B]/10 transition-colors whitespace-nowrap"
+              >
+                Tira-Dúvidas por Cidade
+              </Link>
               <a
                 href="#contato"
                 className="inline-flex items-center gap-2 px-6 py-3 rounded-lg border border-white/25 text-white font-medium text-sm hover:bg-white/10 transition-colors whitespace-nowrap"
@@ -582,6 +588,9 @@ export const LandingSite: React.FC = () => {
             <button type="button" onClick={() => setLegalModal('privacy')} className="hover:text-white transition-colors">
               Política de Privacidade (LGPD)
             </button>
+            <Link to="/tira-duvidas" className="hover:text-white transition-colors">
+              Central Tira-Dúvidas
+            </Link>
             <Link to="/login" className="hover:text-white transition-colors">
               Acesso Escritório
             </Link>

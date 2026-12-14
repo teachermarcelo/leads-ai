@@ -84,11 +84,62 @@
         "employmentActive": { "type": "string", "maxLength": 40 },
         "employmentPeriod": { "type": "string", "maxLength": 120 },
         "hasLawsuit": { "type": "string", "maxLength": 40 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 4 },
+        "inboundChannel": { "type": "string", "enum": ["tira_duvidas", "whatsapp_link", "landing_page", "formulario_interno", "manual"] },
+        "whatsappRef": { "type": "string", "maxLength": 80 },
+        "utmSource": { "type": "string", "maxLength": 80 },
+        "utmCampaign": { "type": "string", "maxLength": 100 },
         "createdBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["orgId", "fullName", "specialty", "category", "status", "source", "consentAccepted", "createdBy", "createdAt", "updatedAt"]
+    },
+    "TrackedLink": {
+      "title": "TrackedLink",
+      "description": "Legal opt-in WhatsApp and Tira-Dúvidas tracking link segmented by city and legal subject.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "maxLength": 64, "pattern": "^[a-z0-9-]+$" },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "officeName": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "maxLength": 160 },
+        "legalArea": { "type": "string", "maxLength": 80 },
+        "topic": { "type": "string", "maxLength": 140 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 4 },
+        "whatsappPhone": { "type": "string", "maxLength": 20 },
+        "prefilledMessage": { "type": "string", "maxLength": 500 },
+        "clicksCount": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "orgId", "officeName", "title", "legalArea", "topic", "city", "state", "whatsappPhone", "prefilledMessage", "clicksCount", "active", "createdBy", "createdAt", "updatedAt"]
+    },
+    "PublicInquiry": {
+      "title": "PublicInquiry",
+      "description": "Opt-in Tira-Dúvidas request submitted with city, state, topic, and WhatsApp tracking metadata.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 160 },
+        "whatsapp": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 4 },
+        "legalArea": { "type": "string", "maxLength": 80 },
+        "topic": { "type": "string", "maxLength": 140 },
+        "question": { "type": "string", "maxLength": 2000 },
+        "aiClaritySummary": { "type": "string", "maxLength": 4000 },
+        "originRef": { "type": "string", "maxLength": 120 },
+        "consentAccepted": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["novo", "convertido_crm", "arquivado"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "whatsapp", "city", "state", "legalArea", "topic", "question", "originRef", "consentAccepted", "status", "createdAt"]
     },
     "Task": {
       "title": "Task",
@@ -319,6 +370,18 @@
     "/organizations/{orgId}/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable operational audit logs."
+    },
+    "/organizations/{orgId}/trackedLinks/{linkId}": {
+      "schema": { "$ref": "#/entities/TrackedLink" },
+      "description": "Office-scoped legal WhatsApp and regional Tira-Dúvidas tracking links."
+    },
+    "/publicTrackedLinks/{code}": {
+      "schema": { "$ref": "#/entities/TrackedLink" },
+      "description": "Published opt-in WhatsApp tracking link metadata for /w/:code."
+    },
+    "/publicInquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/PublicInquiry" },
+      "description": "Public Tira-Dúvidas opt-in requests captured with city, state, topic, and referral origin."
     },
     "/plans/{planId}": {
       "schema": { "$ref": "#/entities/Plan" },
