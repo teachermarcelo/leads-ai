@@ -182,22 +182,25 @@ service cloud.firestore {
     }
 
     function isValidPublicInquiry(data) {
-      return data.keys().hasAll(['fullName', 'whatsapp', 'city', 'state', 'legalArea', 'topic', 'question', 'originRef', 'consentAccepted', 'status', 'createdAt']) &&
-        data.keys().hasOnly(['orgId', 'fullName', 'whatsapp', 'email', 'city', 'state', 'legalArea', 'topic', 'question', 'aiClaritySummary', 'originRef', 'consentAccepted', 'status', 'createdAt']) &&
+      return data.keys().hasAll(['fullName', 'whatsapp', 'city', 'state', 'legalArea', 'topic', 'question', 'sourceChannel', 'consentAccepted', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['orgId', 'fullName', 'whatsapp', 'email', 'city', 'state', 'legalArea', 'topic', 'question', 'aiClaritySummary', 'sourceChannel', 'referralCode', 'utmSource', 'consentAccepted', 'status', 'createdAt', 'updatedAt']) &&
         isValidOptionalString(data, 'orgId', 128) &&
         data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 160 &&
         data.whatsapp is string && data.whatsapp.size() >= 8 && data.whatsapp.size() <= 40 &&
         isValidOptionalString(data, 'email', 200) &&
         data.city is string && data.city.size() >= 2 && data.city.size() <= 100 &&
-        data.state is string && data.state.size() == 2 &&
-        data.legalArea is string && data.legalArea.size() >= 2 && data.legalArea.size() <= 80 &&
+        data.state is string && data.state.size() >= 2 && data.state.size() <= 4 &&
+        data.legalArea is string && data.legalArea.size() >= 2 && data.legalArea.size() <= 100 &&
         data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 140 &&
         data.question is string && data.question.size() >= 5 && data.question.size() <= 2000 &&
         isValidOptionalString(data, 'aiClaritySummary', 4000) &&
-        data.originRef is string && data.originRef.size() >= 2 && data.originRef.size() <= 120 &&
+        data.sourceChannel in ['tira_duvidas_viral', 'whatsapp_rastreado', 'busca_regional'] &&
+        isValidOptionalString(data, 'referralCode', 120) &&
+        isValidOptionalString(data, 'utmSource', 120) &&
         data.consentAccepted == true &&
-        data.status in ['novo', 'convertido_crm', 'arquivado'] &&
-        data.createdAt is timestamp;
+        data.status in ['novo', 'em_triagem', 'convertido_crm', 'arquivado'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
     }
 
     function isValidTask(data, orgId) {
@@ -276,11 +279,11 @@ service cloud.firestore {
         data.orgId is string && data.orgId == orgId &&
         data.userId is string && data.userId == request.auth.uid &&
         data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 120 &&
-        data.assistantType in ['previdenciario', 'trabalhista', 'agencia'] &&
+        data.assistantType in ['previdenciario', 'trabalhista', 'agencia', 'prompt_master_2'] &&
         data.purpose is string && data.purpose.size() >= 2 && data.purpose.size() <= 160 &&
         isValidOptionalString(data, 'leadId', 128) &&
         data.promptSummary is string && data.promptSummary.size() >= 2 && data.promptSummary.size() <= 1000 &&
-        data.responseText is string && data.responseText.size() >= 2 && data.responseText.size() <= 8000 &&
+        data.responseText is string && data.responseText.size() >= 2 && data.responseText.size() <= 24000 &&
         data.modelUsed is string && data.modelUsed.size() >= 2 && data.modelUsed.size() <= 80 &&
         data.createdAt is timestamp;
     }
@@ -730,7 +733,8 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(inquiryId) &&
         isValidPublicInquiry(incoming()) &&
         incoming().createdAt == existing().createdAt &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
         (
           isSuperAdmin() ||
           ('orgId' in existing() && isOrgOperator(existing().orgId))

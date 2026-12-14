@@ -25,6 +25,9 @@ const PURPOSES: Record<AssistantType, string[]> = {
     'Identificar contatos sem acompanhamento recente',
     'Sugerir pauta de conteúdo educativo (OAB)',
   ],
+  prompt_master_2: [
+    'Diagnóstico jurídico preliminar em 15 seções (Prompt Master 2.0)',
+  ],
 };
 
 export const AiAssistantPage: React.FC = () => {

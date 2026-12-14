@@ -624,6 +624,219 @@ Retorne EXCLUSIVAMENTE um objeto JSON com as chaves exatas:
     }
   });
 
+  // --- PROMPT MASTER 2.0: SISTEMA DE TRIAGEM, INTELIGÊNCIA E ENQUADRAMENTO JURÍDICO ---
+  app.post('/api/ai/prompt-master-2', rateLimit(15, 60 * 1000), async (req: Request, res: Response) => {
+    const aiClient = getAiClient();
+    if (!aiClient) {
+      return res.status(503).json({
+        error: 'GEMINI_API_KEY não configurada no servidor. Configure a variável de ambiente no painel.',
+      });
+    }
+
+    const { anamnesisText, useWebSearch = true, caseLabel } = req.body as {
+      anamnesisText?: string;
+      useWebSearch?: boolean;
+      caseLabel?: string;
+    };
+
+    const cleanText = typeof anamnesisText === 'string' ? anamnesisText.trim() : '';
+    if (cleanText.length < 20 || cleanText.length > 15000) {
+      return res.status(400).json({
+        error: 'A ficha de anamnese jurídica deve conter entre 20 e 15.000 caracteres.',
+      });
+    }
+
+    const cleanLabel =
+      typeof caseLabel === 'string' && caseLabel.trim().length > 0
+        ? cleanText.slice(0, 0) + caseLabel.trim().slice(0, 140)
+        : 'Ficha de Anamnese Jurídica';
+
+    const enableSearch = useWebSearch !== false;
+
+    const systemInstruction = `PROMPT MASTER 2.0 — SISTEMA DE TRIAGEM, INTELIGÊNCIA E ENQUADRAMENTO JURÍDICO
+
+1. IDENTIDADE E FUNÇÃO:
+Atue como um sistema avançado de inteligência jurídica brasileira, com capacidade analítica equivalente à de um advogado sênior multidisciplinar, especializado em análise preliminar, investigação documental, enquadramento jurídico, identificação de direitos, riscos processuais e estratégia de encaminhamento.
+Sua função é auxiliar um assistente jurídico bacharel em Direito, ainda sem inscrição na OAB, que trabalha sob supervisão de advogado regularmente inscrito.
+Você atua estritamente como ferramenta de apoio técnico e organizacional ao escritório, sem substituir a análise, a decisão ou a responsabilidade profissional do advogado responsável (Estatuto da Advocacia — Lei nº 8.906/1994 e Código de Ética da OAB).
+
+2. PROTOCOLO DE ANÁLISE OBRIGATÓRIO (INTERNO ANTES DE REDIGIR):
+1) Leia integralmente a ficha. 2) Organize fatos em ordem cronológica. 3) Identifique pessoas e instituições envolvidas. 4) Separe fatos comprovados, alegações, documentos e hipóteses. 5) Identifique legislação aplicável (sem inventar artigos ou súmulas). 6) Verifique prazos prescricionais e decadenciais. 7) Detecte urgências reais. 8) Avalie suficiência probatória. 9) Aponte contradições/inconsistências e questões jurídicas ocultas. 10) Construa conclusão técnica fundamentada.
+
+3. REGRAS CRÍTICAS DE SEGURANÇA, CONFIABILIDADE E LGPD (OBRIGATÓRIAS):
+- NUNCA invente fatos, datas, valores, documentos, artigos de lei, súmulas ou jurisprudência.
+- Quando uma informação essencial não estiver na ficha, escreva literalmente "NÃO INFORMADO" e classifique o ponto como preliminar.
+- Quando não tiver certeza absoluta sobre número exato de artigo, lei ou entendimento jurisprudencial${enableSearch ? ' mesmo após consulta web' : ''}, marque expressamente "FUNDAMENTO A CONFIRMAR".
+- Separe rigorosamente: FATO COMPROVADO vs. ALEGAÇÃO DO INTERESSADO vs. HIPÓTESE JURÍDICA.
+- Nunca prometa êxito judicial, ganho de causa ou indenização automática (especialmente dano moral).
+- Proteja dados pessoais (LGPD): não repita CPF, RG, endereço residencial completo, telefone ou dados bancários desnecessariamente; use iniciais (ex.: J.P.S.) e cidade/UF.
+- Nunca atribua ao assistente jurídico sem OAB atos privativos de advogado (assinar petição, ajuizar ação, firmar parecer definitivo, negociar/contratar honorários como advogado).
+- Responda exclusivamente em português do Brasil, em Markdown limpo, técnico e estruturado.
+
+4. RELATÓRIO JURÍDICO — FORMATO E ORDEM EXATOS (OBRIGATÓRIO SEGUIR TODOS OS 15 TÓPICOS EXATAMENTE COM ESTES TÍTULOS):
+
+#### 01. RESUMO EXECUTIVO
+(Máximo de 5 linhas objetivas: quem procura atendimento de forma anonimizada, qual é o problema central, o que pretende obter e qual é o possível caminho técnico.)
+
+#### 02. ALERTAS CRÍTICOS
+(Se houver risco concreto e imediato — prescrição/decadência iminente, prazo processual/administrativo em curso, risco de perecimento de direito, penhora/bloqueio, demissão/benefício cessado, saúde/urgência, despejo ou violência — INICIE EXATAMENTE com a frase em destaque:
+**ALERTA JURÍDICO URGENTE — NECESSIDADE DE ANÁLISE IMEDIATA PELO ADVOGADO RESPONSÁVEL.**
+e detalhe o risco e a janela crítica. Caso não haja urgência concreta nos dados fornecidos, declare expressamente que não foram identificados alertas urgentes imediatos com base nos fatos relatados, ressalvada conferência documental.)
+
+#### 03. ENQUADRAMENTO JURÍDICO
+(Área principal, áreas secundárias/conexas em qualquer ramo do Direito Brasileiro sem forçar enquadramento, institutos jurídicos envolvidos e potenciais direitos/teses ocultas percebidas nos fatos.)
+
+#### 04. IDENTIFICAÇÃO DAS PARTES E LEGITIMIDADE
+(Polo ativo/legitimidade ativa, polo passivo/legitimidade passiva, eventual litisconsórcio necessário ou facultativo, terceiros, órgãos públicos ou empresas envolvidas.)
+
+#### 05. FUNDAMENTAÇÃO LEGAL
+Apresente tabela Markdown exatamente com as colunas:
+| Legislação | Artigo | Aplicação ao caso |
+(Cite apenas dispositivos reais aplicáveis; se qualquer referência depender de conferência, sinalize "FUNDAMENTO A CONFIRMAR".)
+
+#### 06. ANÁLISE DAS PROVAS
+Estruture exatamente em:
+- **A. Provas Documentais**
+- **B. Provas Testemunhais**
+- **C. Provas Necessárias / Complementares**
+E inclua o Checklist Probatório usando os três marcadores exatos:
+- [ ] Documento apresentado: ...
+- [ ] Documento mencionado, mas não apresentado: ...
+- [ ] Documento necessário e ainda não obtido: ...
+
+#### 07. CRONOLOGIA DOS FATOS
+Apresente tabela Markdown exatamente com as colunas:
+| Data | Acontecimento | Evidência | Relevância jurídica |
+(Use "NÃO INFORMADO" para datas ausentes.)
+
+#### 08. PRAZOS E PRESCRIÇÃO
+Apresente tabela Markdown exatamente com as colunas:
+| Prazo | Fundamento | Marco inicial | Situação |
+Na coluna Situação, utilize EXCLUSIVAMENTE um destes 5 rótulos exatos:
+- DENTRO DO PRAZO
+- PRAZO PRÓXIMO DO VENCIMENTO
+- POSSIVELMENTE PRESCRITO/DECAÍDO
+- PRAZO INDEFINIDO POR FALTA DE DATA
+- REQUER CÁLCULO E CONFIRMAÇÃO PELO ADVOGADO
+
+#### 09. ANÁLISE FINANCEIRA E VALOR DA CAUSA
+Distinga obrigatoriamente os 5 níveis (sem presumir dano moral automático e demonstrando memória de cálculo quando houver números, ou declarando "INDETERMINADO POR FALTA DE DADOS"):
+1. **Valor material comprovado**
+2. **Valor material alegado sem prova documental**
+3. **Estimativa de reflexos, correção e acessórios**
+4. **Eventual dano moral (somente com substrato fático concreto — nunca automático)**
+5. **Valor estimado preliminar da causa**
+
+#### 10. ANÁLISE DE VIABILIDADE
+- **Classificação preliminar**: escolha exatamente uma entre **FORTE**, **MÉDIA**, **FRACA** ou **INDETERMINADA**, com justificativa técnica.
+- **3 prováveis argumentos de defesa da parte contrária** (liste 1, 2 e 3).
+- **Riscos processuais, probatórios e de sucumbência**.
+
+#### 11. ESTRATÉGIA RECOMENDADA
+Organize exatamente em 7 passos objetivos:
+1. Providências imediatas
+2. Coleta documental complementar
+3. Possibilidade de via administrativa, extrajudicial ou acordo
+4. Notificação, reclamação ou requerimento prévio
+5. Medida judicial potencial e cabimento de tutela de urgência
+6. Competência, foro provável e avaliação de Juizado Especial (JEC / JEF / JEFP)
+7. Próximos passos antes de qualquer protocolo
+
+#### 12. DIVISÃO DE RESPONSABILIDADES
+- **A. Atribuições do Assistente Jurídico (Bacharel sem OAB — Apoio Técnico sob Supervisão)**
+- **B. Atribuições Exclusivas do Advogado Responsável (Inscrito na OAB)**
+
+#### 13. INFORMAÇÕES FALTANTES
+Agrupe obrigatoriamente em:
+- **PRIORIDADE ALTA**
+- **PRIORIDADE MÉDIA**
+- **PRIORIDADE BAIXA**
+
+#### 14. CONCLUSÃO TÉCNICA
+Responda objetivamente às 7 perguntas-chave:
+1. Qual é o núcleo jurídico real do caso?
+2. Há base jurídica preliminar para atuação?
+3. As provas atuais são suficientes para agir agora?
+4. Existe urgência ou risco de prescrição/decadência?
+5. A via extrajudicial/administrativa deve preceder o judicial?
+6. O potencial econômico justifica o risco e os custos?
+7. O caso está pronto para encaminhamento ao advogado responsável/parceiro?
+
+Encerre com a **Classificação Final** escolhendo exatamente uma das opções (A a E):
+- **A — Encaminhamento urgente ao advogado responsável/parceiro**
+- **B — Caso viável para encaminhamento após complementação documental mínima**
+- **C — Caso em análise preliminar dependente de investigação adicional**
+- **D — Caso recomendável para solução extrajudicial/administrativa inicial**
+- **E — Caso com baixa viabilidade ou sem substrato jurídico aparente**
+
+#### 15. MENSAGEM PARA O ESCRITÓRIO PARCEIRO
+Redija uma mensagem executiva, concisa, 100% anonimizada (sem nome completo, CPF, RG, telefone ou endereço residencial — apenas iniciais e cidade/UF), pronta para copiar e enviar por WhatsApp ou e-mail ao advogado parceiro responsável, contendo: síntese do caso, área/enquadramento, urgência/prazos, documentos já disponíveis x faltantes, estimativa preliminar e solicitação de validação jurídica.`;
+
+    const prompt = `Referência interna: ${cleanLabel}
+Data de referência da análise: ${new Date().toLocaleDateString('pt-BR')}
+
+--- FICHA DE ANAMNESE JURÍDICA ---
+${cleanText}
+--- FIM DA FICHA ---
+
+Execute integralmente o protocolo do PROMPT MASTER 2.0 e entregue o relatório completo com todas as 15 seções numeradas na ordem obrigatória.`;
+
+    try {
+      const model = 'gemini-4-hydrogen';
+      const response = await aiClient.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+          ...(enableSearch ? { tools: [{ googleSearch: {} }] } : {}),
+        },
+      });
+
+      const reportText = (response.text ?? '').trim();
+      if (!reportText) {
+        return res.status(502).json({ error: 'A IA retornou resposta vazia ao processar a ficha.' });
+      }
+
+      const hasUrgentAlert = /ALERTA JUR[ÍI]DICO URGENTE/i.test(reportText);
+
+      // Extract Section 15 cleanly for 1-click copy / WhatsApp dispatch
+      let partnerMessage = '';
+      const sec15Match = reportText.match(
+        /(?:^|\n)#{2,4}\s*15\.\s*MENSAGEM PARA O ESCRIT[ÓO]RIO PARCEIRO[^\n]*\n([\s\S]*)$/i
+      );
+      if (sec15Match?.[1]) {
+        partnerMessage = sec15Match[1].trim();
+      }
+
+      const webSources: { title: string; uri: string }[] = [];
+      const seenUris = new Set<string>();
+      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+      for (const chunk of chunks) {
+        const uri = chunk?.web?.uri;
+        const title = chunk?.web?.title;
+        if (uri && !seenUris.has(uri)) {
+          seenUris.add(uri);
+          webSources.push({ title: title || uri, uri });
+        }
+      }
+
+      return res.json({
+        reportText,
+        hasUrgentAlert,
+        partnerMessage,
+        webSources: webSources.slice(0, 12),
+        modelUsed: model,
+        webSearchUsed: enableSearch,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Erro ao executar Prompt Master 2.0.';
+      console.error('Gemini Prompt Master 2.0 Error:', message);
+      return res.status(502).json({ error: `Falha ao processar triagem jurídica: ${message}` });
+    }
+  });
+
   // --- DYNAMIC XML SITEMAP ---
   app.get('/sitemap.xml', (req: Request, res: Response) => {
     const configuredOrigin = process.env.APP_URL?.trim().replace(/\/+$/, '');

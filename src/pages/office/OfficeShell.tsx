@@ -11,6 +11,7 @@ import {
   ChevronRight,
   Cpu,
   Database,
+  FileSearch,
   LayoutDashboard,
   Layers,
   LogOut,
@@ -35,6 +36,7 @@ import { PlanId, ROLE_LABELS } from '../../types';
 const NAV_ITEMS = [
   { to: '/app', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/app/rastreamento', label: 'Radar & Pedidos', icon: Radar },
+  { to: '/app/triagem-master', label: 'Prompt Master 2.0', icon: FileSearch },
   { to: '/app/contatos', label: 'Contatos (CRM)', icon: Users },
   { to: '/app/previdenciario', label: 'Previdenciário', icon: ShieldCheck },
   { to: '/app/trabalhista', label: 'Trabalhista', icon: Briefcase },

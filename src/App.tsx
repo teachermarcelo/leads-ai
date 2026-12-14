@@ -14,6 +14,7 @@ import { TrackingRequestsPage } from './pages/office/TrackingRequestsPage';
 import { CrmPage } from './pages/office/CrmPage';
 import { SpecialtyTriagePage } from './pages/office/SpecialtyTriagePage';
 import { AiAssistantPage } from './pages/office/AiAssistantPage';
+import { PromptMasterPage } from './pages/office/PromptMasterPage';
 import { LandingPagesPage } from './pages/office/LandingPagesPage';
 import { CampaignsPage } from './pages/office/CampaignsPage';
 import { ReportsPage } from './pages/office/ReportsPage';
@@ -40,6 +41,7 @@ export default function App() {
             <Route path="/app" element={<OfficeShell />}>
               <Route index element={<OfficeDashboard />} />
               <Route path="rastreamento" element={<TrackingRequestsPage />} />
+              <Route path="triagem-master" element={<PromptMasterPage />} />
               <Route path="contatos" element={<CrmPage />} />
               <Route path="previdenciario" element={<SpecialtyTriagePage specialty="previdenciario" />} />
               <Route path="trabalhista" element={<SpecialtyTriagePage specialty="trabalhista" />} />

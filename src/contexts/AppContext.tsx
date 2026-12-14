@@ -1246,7 +1246,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           purpose: input.purpose.slice(0, 160),
           ...(input.leadId ? { leadId: input.leadId.slice(0, 128) } : {}),
           promptSummary: input.promptSummary.slice(0, 1000),
-          responseText: input.responseText.slice(0, 8000),
+          responseText: input.responseText.slice(0, 24000),
           modelUsed: input.modelUsed.slice(0, 80),
           createdAt: serverTimestamp(),
         });
