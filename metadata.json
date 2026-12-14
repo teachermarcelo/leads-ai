@@ -1,0 +1,8 @@
+{
+  "name": "JURÍDICO LEADS AI",
+  "description": "Plataforma SaaS multiempresa de marketing jurídico, CRM, triagem administrativa previdenciária e trabalhista e inteligência artificial em conformidade com a LGPD.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

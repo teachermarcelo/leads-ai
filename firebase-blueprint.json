@@ -1,0 +1,344 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile isolated per UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "defaultOrgId": { "type": "string", "maxLength": 128 },
+        "globalRole": { "type": "string", "enum": ["SUPER_ADMIN", "AGENCY_ADMIN", "USER"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "globalRole", "createdAt", "updatedAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Multi-tenant law firm workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 100, "pattern": "^[a-z0-9-]+$" },
+        "cnpj": { "type": "string", "maxLength": 32 },
+        "oabSection": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "city": { "type": "string", "maxLength": 100 },
+        "state": { "type": "string", "maxLength": 4 },
+        "planId": { "type": "string", "enum": ["starter", "pro", "business"] },
+        "status": { "type": "string", "enum": ["active", "suspended", "trial"] },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "aiQuotaMonthly": { "type": "number" },
+        "aiUsedThisMonth": { "type": "number" },
+        "maxUsers": { "type": "number" },
+        "maxLeads": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "slug", "planId", "status", "ownerId", "aiQuotaMonthly", "aiUsedThisMonth", "maxUsers", "maxLeads", "createdAt", "updatedAt"]
+    },
+    "OrgMember": {
+      "title": "OrgMember",
+      "description": "RBAC membership inside an organization.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "orgId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "AGENCY_ADMIN", "OFFICE_ADMIN", "LAWYER", "ASSISTANT", "VIEWER"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "orgId", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Legal marketing CRM contact with administrative triage.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 200 },
+        "specialty": { "type": "string", "enum": ["previdenciario", "trabalhista", "outros"] },
+        "category": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["novo_contato", "aguardando_atendimento", "em_atendimento", "aguardando_analise", "consulta_realizada", "contratacao_registrada", "encerrado"] },
+        "source": { "type": "string", "maxLength": 120 },
+        "campaignId": { "type": "string", "maxLength": 128 },
+        "assigneeId": { "type": "string", "maxLength": 128 },
+        "assigneeName": { "type": "string", "maxLength": 120 },
+        "tags": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 3000 },
+        "triageSummary": { "type": "string", "maxLength": 3000 },
+        "preferredChannel": { "type": "string", "maxLength": 60 },
+        "consentAccepted": { "type": "boolean" },
+        "inssRequested": { "type": "string", "maxLength": 40 },
+        "inssStatus": { "type": "string", "maxLength": 60 },
+        "employmentActive": { "type": "string", "maxLength": 40 },
+        "employmentPeriod": { "type": "string", "maxLength": 120 },
+        "hasLawsuit": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "fullName", "specialty", "category", "status", "source", "consentAccepted", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Operational task, appointment, or reminder linked to a lead.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "maxLength": 128 },
+        "leadId": { "type": "string", "maxLength": 128 },
+        "leadName": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "type": { "type": "string", "enum": ["tarefa", "consulta", "lembrete"] },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "dueTime": { "type": "string", "maxLength": 16 },
+        "status": { "type": "string", "enum": ["pendente", "concluida", "cancelada"] },
+        "priority": { "type": "string", "enum": ["baixa", "media", "alta"] },
+        "assigneeId": { "type": "string", "maxLength": 128 },
+        "assigneeName": { "type": "string", "maxLength": 120 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "title", "type", "dueDate", "status", "priority", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Campaign": {
+      "title": "Campaign",
+      "description": "Marketing campaign with explicit manual vs integrated origin.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "channel": { "type": "string", "enum": ["google_ads", "meta_ads", "organico", "indicacao", "whatsapp"] },
+        "specialty": { "type": "string", "enum": ["previdenciario", "trabalhista", "outros"] },
+        "dataOrigin": { "type": "string", "enum": ["manual", "integrado"] },
+        "status": { "type": "string", "enum": ["planejada", "ativa", "pausada", "encerrada"] },
+        "budget": { "type": "number" },
+        "spent": { "type": "number" },
+        "impressions": { "type": "number" },
+        "clicks": { "type": "number" },
+        "leadsCount": { "type": "number" },
+        "appointmentsCount": { "type": "number" },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "name", "channel", "specialty", "dataOrigin", "status", "budget", "spent", "impressions", "clicks", "leadsCount", "appointmentsCount", "createdBy", "createdAt", "updatedAt"]
+    },
+    "LandingPage": {
+      "title": "LandingPage",
+      "description": "Informational legal marketing landing page.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 100, "pattern": "^[a-z0-9-]+$" },
+        "template": { "type": "string", "enum": ["previdenciario", "trabalhista", "institucional", "educativo"] },
+        "specialty": { "type": "string", "enum": ["previdenciario", "trabalhista", "outros"] },
+        "headline": { "type": "string", "maxLength": 240 },
+        "subheadline": { "type": "string", "maxLength": 500 },
+        "officeName": { "type": "string", "maxLength": 160 },
+        "privacyNotice": { "type": "string", "maxLength": 1000 },
+        "sections": { "type": "array" },
+        "published": { "type": "boolean" },
+        "viewsCount": { "type": "number" },
+        "submissionsCount": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "title", "slug", "template", "specialty", "headline", "officeName", "privacyNotice", "published", "viewsCount", "submissionsCount", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AiInteraction": {
+      "title": "AiInteraction",
+      "description": "Audited log of administrative AI assistant interaction.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 120 },
+        "assistantType": { "type": "string", "enum": ["previdenciario", "trabalhista", "agencia"] },
+        "purpose": { "type": "string", "maxLength": 160 },
+        "leadId": { "type": "string", "maxLength": 128 },
+        "promptSummary": { "type": "string", "maxLength": 1000 },
+        "responseText": { "type": "string", "maxLength": 8000 },
+        "modelUsed": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "userId", "userName", "assistantType", "purpose", "promptSummary", "responseText", "modelUsed", "createdAt"]
+    },
+    "ConsentRecord": {
+      "title": "ConsentRecord",
+      "description": "LGPD consent and data subject request record.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "maxLength": 128 },
+        "subjectName": { "type": "string", "maxLength": 160 },
+        "subjectEmail": { "type": "string", "maxLength": 200 },
+        "requestType": { "type": "string", "enum": ["consentimento", "acesso", "correcao", "exclusao"] },
+        "status": { "type": "string", "enum": ["registrado", "em_analise", "atendido"] },
+        "legalBasis": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "subjectName", "requestType", "status", "legalBasis", "createdBy", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable organization security and operation audit trail.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userEmail": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "maxLength": 120 },
+        "entityType": { "type": "string", "maxLength": 80 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "details": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "userId", "userEmail", "action", "entityType", "details", "createdAt"]
+    },
+    "Plan": {
+      "title": "Plan",
+      "description": "SaaS subscription tier configured by Super Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "enum": ["starter", "pro", "business"] },
+        "name": { "type": "string", "maxLength": 60 },
+        "priceMonthly": { "type": "number" },
+        "maxUsers": { "type": "number" },
+        "maxLeads": { "type": "number" },
+        "storageMb": { "type": "number" },
+        "aiQuotaMonthly": { "type": "number" },
+        "reportsEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "priceMonthly", "maxUsers", "maxLeads", "storageMb", "aiQuotaMonthly", "reportsEnabled", "updatedAt"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Organization SaaS billing subscription.",
+      "type": "object",
+      "properties": {
+        "orgId": { "type": "string", "maxLength": 128 },
+        "orgName": { "type": "string", "maxLength": 160 },
+        "planId": { "type": "string", "enum": ["starter", "pro", "business"] },
+        "planName": { "type": "string", "maxLength": 60 },
+        "priceMonthly": { "type": "number" },
+        "status": { "type": "string", "enum": ["ativa", "pendente", "cancelada", "trial"] },
+        "billingMode": { "type": "string", "enum": ["manual", "mercado_pago_pendente"] },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orgId", "orgName", "planId", "planName", "priceMonthly", "status", "billingMode", "dueDate", "createdAt", "updatedAt"]
+    },
+    "DemoRequest": {
+      "title": "DemoRequest",
+      "description": "Institutional website demo inquiry.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "officeName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "specialty": { "type": "string", "maxLength": 80 },
+        "consentAccepted": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["novo", "contatado", "demonstracao_agendada"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "officeName", "email", "phone", "specialty", "consentAccepted", "status", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global platform configuration and legal documents.",
+      "type": "object",
+      "properties": {
+        "platformName": { "type": "string", "maxLength": 100 },
+        "slogan": { "type": "string", "maxLength": 200 },
+        "aiEnabled": { "type": "boolean" },
+        "termsOfUse": { "type": "string", "maxLength": 6000 },
+        "privacyPolicy": { "type": "string", "maxLength": 6000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["platformName", "slogan", "aiEnabled", "termsOfUse", "privacyPolicy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles."
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Law firm tenant root documents."
+    },
+    "/organizations/{orgId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/OrgMember" },
+      "description": "RBAC members belonging to an organization."
+    },
+    "/organizations/{orgId}/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/Lead" },
+      "description": "Strictly isolated CRM contacts for an organization."
+    },
+    "/organizations/{orgId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Operational tasks, appointments, and reminders."
+    },
+    "/organizations/{orgId}/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/Campaign" },
+      "description": "Marketing campaigns with manual vs integrated data origin."
+    },
+    "/organizations/{orgId}/landingPages/{pageId}": {
+      "schema": { "$ref": "#/entities/LandingPage" },
+      "description": "Configurable informational landing pages."
+    },
+    "/organizations/{orgId}/aiInteractions/{interactionId}": {
+      "schema": { "$ref": "#/entities/AiInteraction" },
+      "description": "Audited Gemini AI administrative interactions."
+    },
+    "/organizations/{orgId}/consents/{consentId}": {
+      "schema": { "$ref": "#/entities/ConsentRecord" },
+      "description": "LGPD consents and data subject requests."
+    },
+    "/organizations/{orgId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable operational audit logs."
+    },
+    "/plans/{planId}": {
+      "schema": { "$ref": "#/entities/Plan" },
+      "description": "SaaS subscription tiers."
+    },
+    "/subscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "Organization SaaS subscriptions."
+    },
+    "/demoRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/DemoRequest" },
+      "description": "Public website demo requests."
+    },
+    "/publicLandingPages/{slug}": {
+      "schema": { "$ref": "#/entities/LandingPage" },
+      "description": "Published public landing pages (no PII)."
+    },
+    "/platformSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global SaaS branding and compliance text."
+    }
+  }
+}
