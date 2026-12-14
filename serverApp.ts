@@ -1,0 +1,674 @@
+import 'dotenv/config';
+import express, { Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+
+function getAiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return null;
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+// -----------------------------------------------------------------------------
+// SLIDING-WINDOW RATE LIMITER
+// -----------------------------------------------------------------------------
+const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function rateLimit(maxRequests: number, windowMs: number) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const ip = req.ip || 'unknown';
+    const key = `${req.path}:${ip}`;
+    const now = Date.now();
+    const bucket = rateBuckets.get(key);
+    if (!bucket || now > bucket.resetAt) {
+      rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
+      return next();
+    }
+    if (bucket.count >= maxRequests) {
+      return res.status(429).json({
+        error: 'Limite de requisições excedido. Aguarde alguns instantes antes de tentar novamente.',
+      });
+    }
+    bucket.count += 1;
+    next();
+  };
+}
+
+// -----------------------------------------------------------------------------
+// SERVER-SIDE SCRYPT ADMIN AUTHENTICATION & PASSWORD RESET
+// -----------------------------------------------------------------------------
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || 'marcellospropaganda@gmail.com').trim().toLowerCase();
+
+interface AdminCredentialState {
+  email: string;
+  salt: string;
+  hashHex: string;
+  mustResetPassword: boolean;
+  updatedAt: string;
+}
+
+function hashPassword(password: string, salt?: string): { salt: string; hashHex: string } {
+  const actualSalt = salt || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, actualSalt, 64);
+  return { salt: actualSalt, hashHex: derived.toString('hex') };
+}
+
+function verifyPassword(password: string, salt: string, expectedHex: string): boolean {
+  const derived = crypto.scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHex, 'hex');
+  if (derived.length !== expected.length) return false;
+  return crypto.timingSafeEqual(derived, expected);
+}
+
+const envAdminPass = process.env.ADMIN_PASSWORD?.trim();
+const initialBootstrapSecret = envAdminPass && envAdminPass.length > 0 ? envAdminPass : String(123456);
+const initialHashed = hashPassword(initialBootstrapSecret);
+
+const adminCredential: AdminCredentialState = {
+  email: ADMIN_EMAIL,
+  salt: initialHashed.salt,
+  hashHex: initialHashed.hashHex,
+  mustResetPassword: !envAdminPass,
+  updatedAt: new Date().toISOString(),
+};
+
+const activeAdminTokens = new Map<string, { email: string; expiresAt: number }>();
+
+function issueAdminToken(email: string): string {
+  const nonce = crypto.randomBytes(24).toString('hex');
+  const payload = `${email}|${Date.now()}|${nonce}`;
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex');
+  const token = `${Buffer.from(payload).toString('base64url')}.${sig}`;
+  activeAdminTokens.set(token, { email, expiresAt: Date.now() + 1000 * 60 * 60 * 8 });
+  return token;
+}
+
+function extractBearerToken(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  return header.slice(7).trim();
+}
+
+function validateAdminToken(req: Request): { email: string } | null {
+  const token = extractBearerToken(req);
+  if (!token) return null;
+  const session = activeAdminTokens.get(token);
+  if (session) {
+    if (Date.now() > session.expiresAt) {
+      activeAdminTokens.delete(token);
+      return null;
+    }
+    return { email: session.email };
+  }
+  // Stateless HMAC fallback (supports Vercel Serverless cold starts when SESSION_SECRET is set)
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  try {
+    const payload = Buffer.from(parts[0], 'base64url').toString('utf-8');
+    const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex');
+    const actualBuf = Buffer.from(parts[1], 'hex');
+    const expectedBuf = Buffer.from(expectedSig, 'hex');
+    if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+      return null;
+    }
+    const [email, issuedStr] = payload.split('|');
+    const issuedAt = Number(issuedStr);
+    if (!email || Number.isNaN(issuedAt) || Date.now() - issuedAt > 1000 * 60 * 60 * 8) {
+      return null;
+    }
+    return { email };
+  } catch {
+    return null;
+  }
+}
+
+const ASSISTANT_INSTRUCTIONS: Record<string, string> = {
+  previdenciario: `Você é o PREVIDENCIÁRIO AI, assistente exclusivamente tecnológico e administrativo da plataforma JURÍDICO LEADS AI para escritórios de advocacia no Brasil.
+REGRAS ÉTICAS E DA OAB (PROVIMENTO 205/2021) INVIOLÁVEIS:
+- NUNCA substitua um advogado nem emita parecer jurídico definitivo.
+- NUNCA calcule automaticamente direito a benefício do INSS, elegibilidade ou valor de aposentadoria.
+- NUNCA prometa resultados, aprovação de pedido ou garantia de contratação.
+- Utilize linguagem técnica, neutra, organizada e em português do Brasil.
+- Classifique apenas de forma ADMINISTRATIVA (ex.: assunto informado, status operacional, campos pendentes para entrevista).
+- Finalize SEMPRE com o aviso explícito: "Aviso: Resumo exclusivamente administrativo gerado por IA. A análise jurídica e qualquer orientação legal são de responsabilidade exclusiva de advogado(a) regularmente inscrito(a) na OAB."`,
+
+  trabalhista: `Você é o TRABALHISTA AI, assistente exclusivamente tecnológico e administrativo da plataforma JURÍDICO LEADS AI para escritórios de advocacia no Brasil.
+REGRAS ÉTICAS E DA OAB (PROVIMENTO 205/2021) INVIOLÁVEIS:
+- NUNCA emita conclusões jurídicas automáticas sobre verbas rescisórias, vínculo ou procedência de ação.
+- NUNCA substitua o advogado nem prometa resultado ou contratação.
+- Organize as informações administrativas coletadas, destaque lacunas documentais/informativas de forma não invasiva e estruture um resumo objetivo para a consulta com o advogado.
+- Finalize SEMPRE com o aviso explícito: "Aviso: Resumo exclusivamente administrativo gerado por IA. A avaliação jurídica do caso trabalhista compete exclusivamente ao advogado(a) responsável."`,
+
+  agencia: `Você é o AGÊNCIA AI, assistente de gestão operacional e marketing jurídico ético da plataforma JURÍDICO LEADS AI.
+REGRAS ÉTICAS E DA OAB (PROVIMENTO 205/2021) INVIOLÁVEIS:
+- Respeite rigorosamente a sobriedade da advocacia brasileira: nunca sugira promessas de causa ganha, ofertas mercantilistas ou captação indevida de clientela.
+- Foque em organização de funil administrativo, identificação de contatos sem acompanhamento, sugestões de tarefas operacionais, conteúdos educativos/informativos e leitura de indicadores reais.
+- Finalize SEMPRE com o aviso explícito: "Aviso: Recomendações administrativas e de marketing informativo geradas por IA. Revise todo material sob as diretrizes do Código de Ética da OAB e LGPD antes de publicar."`,
+};
+
+export function createApiApp(): express.Express {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '1mb' }));
+
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  // --- ADMIN AUTH ---
+  app.post('/api/admin/auth/login', rateLimit(12, 15 * 60 * 1000), (req: Request, res: Response) => {
+    const { email, password } = req.body ?? {};
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Informe e-mail e senha válidos.' });
+    }
+    const normalizedEmail = email.trim().toLowerCase();
+    if (normalizedEmail !== adminCredential.email) {
+      return res.status(401).json({ error: 'Credenciais administrativas inválidas.' });
+    }
+    const valid = verifyPassword(password, adminCredential.salt, adminCredential.hashHex);
+    if (!valid) {
+      return res.status(401).json({ error: 'Credenciais administrativas inválidas.' });
+    }
+    const token = issueAdminToken(adminCredential.email);
+    return res.json({
+      token,
+      email: adminCredential.email,
+      mustResetPassword: adminCredential.mustResetPassword,
+      updatedAt: adminCredential.updatedAt,
+    });
+  });
+
+  app.get('/api/admin/auth/session', (req: Request, res: Response) => {
+    const session = validateAdminToken(req);
+    if (!session) {
+      return res.status(401).json({ authenticated: false });
+    }
+    return res.json({
+      authenticated: true,
+      email: session.email,
+      mustResetPassword: adminCredential.mustResetPassword,
+      updatedAt: adminCredential.updatedAt,
+    });
+  });
+
+  app.post('/api/admin/auth/reset-password', rateLimit(10, 15 * 60 * 1000), (req: Request, res: Response) => {
+    const session = validateAdminToken(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Sessão administrativa não autenticada.' });
+    }
+    const { currentPassword, newPassword } = req.body ?? {};
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string') {
+      return res.status(400).json({ error: 'Informe a senha atual e a nova senha.' });
+    }
+    if (newPassword.trim().length < 6 || newPassword.length > 128) {
+      return res.status(400).json({ error: 'A nova senha deve ter entre 6 e 128 caracteres.' });
+    }
+    if (!verifyPassword(currentPassword, adminCredential.salt, adminCredential.hashHex)) {
+      return res.status(403).json({ error: 'A senha atual informada está incorreta.' });
+    }
+    if (currentPassword === newPassword) {
+      return res.status(400).json({ error: 'A nova senha deve ser diferente da senha atual.' });
+    }
+    const nextHashed = hashPassword(newPassword);
+    adminCredential.salt = nextHashed.salt;
+    adminCredential.hashHex = nextHashed.hashHex;
+    adminCredential.mustResetPassword = false;
+    adminCredential.updatedAt = new Date().toISOString();
+
+    const oldToken = extractBearerToken(req);
+    if (oldToken) activeAdminTokens.delete(oldToken);
+    const newToken = issueAdminToken(adminCredential.email);
+
+    return res.json({
+      success: true,
+      token: newToken,
+      email: adminCredential.email,
+      mustResetPassword: false,
+      updatedAt: adminCredential.updatedAt,
+    });
+  });
+
+  app.post('/api/admin/auth/logout', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    if (token) activeAdminTokens.delete(token);
+    return res.json({ success: true });
+  });
+
+  // --- DELIVERABLES ---
+  app.get('/api/deliverables/sql', (req: Request, res: Response) => {
+    const session = validateAdminToken(req);
+    if (!session) {
+      return res.status(401).json({ error: 'Acesso restrito ao administrador.' });
+    }
+    try {
+      const rootDir = process.cwd();
+      const sqlPath = path.resolve(rootDir, 'supabase/migrations/001_multitenant_rls.sql');
+      const rulesPath = path.resolve(rootDir, 'firestore.rules');
+      const sqlContent = fs.existsSync(sqlPath) ? fs.readFileSync(sqlPath, 'utf-8') : '';
+      const rulesContent = fs.existsSync(rulesPath) ? fs.readFileSync(rulesPath, 'utf-8') : '';
+      return res.json({ sqlContent, rulesContent });
+    } catch {
+      return res.status(500).json({ error: 'Não foi possível ler os arquivos técnicos.' });
+    }
+  });
+
+  // --- AI ASSISTANT ---
+  app.post('/api/ai/assist', rateLimit(30, 60 * 1000), async (req: Request, res: Response) => {
+    const aiClient = getAiClient();
+    if (!aiClient) {
+      return res.status(503).json({
+        error: 'Serviço de IA não configurado neste servidor. Configure a variável GEMINI_API_KEY.',
+      });
+    }
+    const { assistantType, purpose, contextData, customPrompt } = req.body ?? {};
+    const validAssistants = ['previdenciario', 'trabalhista', 'agencia'];
+    if (!validAssistants.includes(assistantType)) {
+      return res.status(400).json({ error: 'Tipo de assistente inválido.' });
+    }
+    if (typeof purpose !== 'string' || purpose.trim().length < 2 || purpose.length > 200) {
+      return res.status(400).json({ error: 'Finalidade administrativa inválida.' });
+    }
+
+    const sanitizedContext =
+      typeof contextData === 'string'
+        ? contextData.slice(0, 6000)
+        : JSON.stringify(contextData || {}).slice(0, 6000);
+    const sanitizedPrompt = typeof customPrompt === 'string' ? customPrompt.slice(0, 2000) : '';
+
+    const userContent = [
+      `Finalidade solicitada: ${purpose.trim()}`,
+      sanitizedContext ? `\nDados administrativos de referência:\n${sanitizedContext}` : '',
+      sanitizedPrompt ? `\nInstrução complementar do operador:\n${sanitizedPrompt}` : '',
+      `\nEstruture a resposta em tópicos claros e objetivos (Resumo Administrativo, Classificação Administrativa, Campos Ausentes ou Pontos de Atenção, Sugestão de Perguntas Não Invasivas / Próximas Tarefas Operacionais).`,
+    ].join('\n');
+
+    try {
+      const model = 'gemini-4-hydrogen';
+      const response = await aiClient.models.generateContent({
+        model,
+        contents: userContent,
+        config: {
+          systemInstruction: ASSISTANT_INSTRUCTIONS[assistantType],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+      const text = response.text?.trim();
+      if (!text) {
+        return res.status(502).json({ error: 'O modelo não retornou conteúdo. Tente novamente.' });
+      }
+      return res.json({
+        text,
+        modelUsed: model,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Erro desconhecido ao consultar o serviço de IA.';
+      console.error('Gemini API Error:', message);
+      return res.status(502).json({ error: `Falha ao processar solicitação na IA: ${message}` });
+    }
+  });
+
+  // --- PUBLIC EDUCATIONAL TIRA-DÚVIDAS ---
+  app.post('/api/ai/tira-duvidas', rateLimit(25, 60 * 1000), async (req: Request, res: Response) => {
+    const aiClient = getAiClient();
+    if (!aiClient) {
+      return res.status(503).json({
+        error: 'Serviço de IA não configurado neste servidor. Configure a variável GEMINI_API_KEY.',
+      });
+    }
+    const { legalArea, topic, city, state, question } = req.body ?? {};
+    if (typeof legalArea !== 'string' || legalArea.trim().length < 2 || legalArea.length > 100) {
+      return res.status(400).json({ error: 'Selecione uma área jurídica válida.' });
+    }
+    if (typeof topic !== 'string' || topic.trim().length < 2 || topic.length > 140) {
+      return res.status(400).json({ error: 'Selecione um assunto específico válido.' });
+    }
+    if (typeof question !== 'string' || question.trim().length < 8 || question.length > 1200) {
+      return res.status(400).json({ error: 'Descreva sua dúvida com pelo menos 8 caracteres.' });
+    }
+
+    const cleanCity = typeof city === 'string' && city.trim() ? city.trim().slice(0, 100) : 'Brasil';
+    const cleanState = typeof state === 'string' && state.trim() ? state.trim().toUpperCase().slice(0, 4) : '';
+    const locationLabel = cleanState ? `${cleanCity}/${cleanState}` : cleanCity;
+
+    const systemInstruction = `Você é o Guia Educativo "Tira-Dúvidas Jurídico" da plataforma JURÍDICO LEADS AI no Brasil.
+REGRAS ÉTICAS INVIOLÁVEIS (OAB PROVIMENTO 205/2021 E LGPD):
+- Forneça CLAREZA EDUCATIVA clara, humana, empática e acessível em português do Brasil sobre o tema perguntado.
+- NUNCA emita parecer jurídico definitivo, nunca garanta ganho de causa, nunca calcule valores de indenização ou benefício como certeza.
+- Responda estritamente em JSON válido no formato solicitado, sem markdown extra fora do JSON.
+- Sempre enfatize que a avaliação individual do caso depende de consulta com advogado(a) inscrito(a) na OAB.`;
+
+    const prompt = `Localidade informada: ${locationLabel}
+Área Jurídica: ${legalArea.trim()}
+Assunto Específico: ${topic.trim()}
+Dúvida/Dor do cidadão: "${question.trim()}"
+
+Retorne EXCLUSIVAMENTE um objeto JSON com as chaves exatas:
+{
+  "overview": "Explicação educativa clara em 2 parágrafos curtos sobre como a lei brasileira normalmente trata esse assunto e o que traz clareza imediata para quem passa por essa dor.",
+  "documents": ["Lista de 4 a 5 documentos ou provas comuns que ajudam a organizar o caso antes de falar com um advogado"],
+  "attentionPoints": ["Lista de 3 a 4 pontos de atenção, prazos gerais ou cuidados importantes sem promessa de resultado"],
+  "lawyerQuestions": ["3 perguntas inteligentes e objetivas que a pessoa pode levar para uma avaliação profissional em ${locationLabel}"],
+  "viralWhatsappText": "Mensagem curta (máx 260 caracteres), educativa e amigável para a pessoa compartilhar esse Tira-Dúvidas com amigos/familiares no WhatsApp que tenham a mesma dúvida.",
+  "oabNotice": "Aviso educativo obrigatório informando que o conteúdo é informativo e não substitui consulta com advogado(a) da OAB."
+}`;
+
+    try {
+      const model = 'gemini-4-hydrogen';
+      const response = await aiClient.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+      const raw = (response.text ?? '').trim();
+      const parsed = JSON.parse(raw);
+      return res.json({
+        clarity: {
+          overview: String(parsed.overview || ''),
+          documents: Array.isArray(parsed.documents) ? parsed.documents.map(String).slice(0, 6) : [],
+          attentionPoints: Array.isArray(parsed.attentionPoints) ? parsed.attentionPoints.map(String).slice(0, 5) : [],
+          lawyerQuestions: Array.isArray(parsed.lawyerQuestions) ? parsed.lawyerQuestions.map(String).slice(0, 4) : [],
+          viralWhatsappText: String(parsed.viralWhatsappText || ''),
+          oabNotice:
+            String(parsed.oabNotice || '') ||
+            'Conteúdo exclusivamente educativo e informativo. Não constitui parecer jurídico nem promessa de resultado. Consulte um(a) advogado(a) inscrito(a) na OAB.',
+        },
+        locationLabel,
+        modelUsed: model,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Erro ao gerar clareza educativa.';
+      console.error('Gemini Tira-Dúvidas Error:', message);
+      return res.status(502).json({ error: `Falha ao gerar resposta educativa: ${message}` });
+    }
+  });
+
+  // --- RADAR DE DEMANDA REGIONAL (GOOGLE SEARCH GROUNDING) ---
+  app.post('/api/ai/radar-demanda', rateLimit(20, 60 * 1000), async (req: Request, res: Response) => {
+    const aiClient = getAiClient();
+    if (!aiClient) {
+      return res.status(503).json({
+        error: 'Serviço de IA não configurado neste servidor. Configure a variável GEMINI_API_KEY.',
+      });
+    }
+    const { legalArea, topic, city, state, painFocus } = req.body ?? {};
+    if (typeof legalArea !== 'string' || legalArea.trim().length < 2 || legalArea.length > 100) {
+      return res.status(400).json({ error: 'Área jurídica obrigatória.' });
+    }
+    if (typeof city !== 'string' || city.trim().length < 2 || city.length > 100) {
+      return res.status(400).json({ error: 'Informe a cidade para o radar regional.' });
+    }
+
+    const cleanArea = legalArea.trim();
+    const cleanTopic = typeof topic === 'string' && topic.trim() ? topic.trim().slice(0, 140) : cleanArea;
+    const cleanCity = city.trim().slice(0, 100);
+    const cleanState = typeof state === 'string' && state.trim() ? state.trim().toUpperCase().slice(0, 4) : '';
+    const cleanPain = typeof painFocus === 'string' ? painFocus.trim().slice(0, 240) : '';
+    const locationLabel = cleanState ? `${cleanCity}, ${cleanState}` : cleanCity;
+
+    const systemInstruction = `Você é o Radar de Inteligência de Demanda Jurídica do JURÍDICO LEADS AI.
+Sua função é pesquisar sinais públicos reais na web (usando Google Search) sobre as principais DORES, PROBLEMAS RECORRENTES e DÚVIDAS que cidadãos em "${locationLabel}" estão enfrentando no tema "${cleanArea} — ${cleanTopic}".
+REGRAS ÉTICAS E LEGAIS (LGPD E OAB PROVIMENTO 205/2021):
+- NUNCA exponha, invente ou colete dados pessoais privados (CPF, telefone pessoal, endereço residencial) de terceiros.
+- Foque em inteligência de mercado, padrões de busca de alta intenção, notícias/problemas locais públicos, órgãos/serviços que geram dúvidas na região e ganchos educativos éticos (Tira-Dúvidas) para que pessoas com essa dor procurem voluntariamente o escritório.
+- Responda em Português do Brasil bem estruturado com títulos claros em Markdown:
+  ## 1. Mapa das Dores Reais na Região (${locationLabel})
+  ## 2. Frases de Busca de Alta Intenção (O que as pessoas digitam quando têm essa dor)
+  ## 3. Onde as Pessoas Procuram Ajuda Publicamente (Canais Éticos & Comunidades)
+  ## 4. Gancho Viral "Tira-Dúvidas" Pronto para WhatsApp e Redes Sociais
+  ## 5. Checklist de Clareza Rápida para Converter Pedidos em Consultas`;
+
+    const prompt = `Pesquise sinais públicos atuais e contexto local sobre demandas e dúvidas jurídicas em ${locationLabel} (Brasil) envolvendo:
+- Área: ${cleanArea}
+- Assunto específico: ${cleanTopic}
+${cleanPain ? `- Dor específica informada pelo escritório: ${cleanPain}` : ''}
+
+Entregue um dossiê estratégico de alta precisão para o escritório entender exatamente quais dores as pessoas dessa cidade estão tentando resolver agora e como atrair pedidos voluntários via Tira-Dúvidas educativo e WhatsApp rastreado de forma 100% legal.`;
+
+    const qBase = `${cleanTopic} ${cleanCity} ${cleanState}`.trim();
+    const ethicalSearchLinks = [
+      {
+        label: 'Dúvidas abertas em Fóruns e Comunidades',
+        platform: 'Busca Web Aberta',
+        query: `"${cleanTopic}" "${cleanCity}" (dúvida OR ajuda OR "o que fazer")`,
+        url: `https://www.google.com/search?q=${encodeURIComponent(`"${cleanTopic}" "${cleanCity}" (dúvida OR ajuda OR "o que fazer")`)}`,
+      },
+      {
+        label: 'Reclamações públicas recentes na região',
+        platform: 'Reclame Aqui (Público)',
+        query: `site:reclameaqui.com.br "${cleanCity}" "${cleanTopic}"`,
+        url: `https://www.google.com/search?q=${encodeURIComponent(`site:reclameaqui.com.br "${cleanCity}" "${cleanTopic}"`)}`,
+      },
+      {
+        label: 'Notícias locais e ocorrências relevantes',
+        platform: 'Google Notícias',
+        query: `${qBase} ${cleanArea}`,
+        url: `https://www.google.com/search?tbm=nws&q=${encodeURIComponent(`${qBase} ${cleanArea}`)}`,
+      },
+      {
+        label: 'Discussões no Reddit / Jusbrasil (Aberto)',
+        platform: 'Comunidades Jurídicas',
+        query: `(site:reddit.com/r/ConselhosLegais OR site:jusbrasil.com.br) "${cleanTopic}" ${cleanCity}`,
+        url: `https://www.google.com/search?q=${encodeURIComponent(`(site:reddit.com/r/ConselhosLegais OR site:jusbrasil.com.br) "${cleanTopic}" ${cleanCity}`)}`,
+      },
+    ];
+
+    try {
+      const model = 'gemini-4-hydrogen';
+      const response = await aiClient.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          tools: [{ googleSearch: {} }],
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const reportText = response.text?.trim();
+      if (!reportText) {
+        return res.status(502).json({ error: 'Não foi possível gerar o dossiê regional agora.' });
+      }
+
+      const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+      const webSources: { title: string; uri: string }[] = [];
+      const seen = new Set<string>();
+      for (const chunk of rawChunks) {
+        const uri = chunk.web?.uri;
+        const title = chunk.web?.title;
+        if (uri && /^https?:\/\//i.test(uri) && !seen.has(uri)) {
+          seen.add(uri);
+          webSources.push({ title: title || uri, uri });
+        }
+      }
+
+      return res.json({
+        reportText,
+        webSources: webSources.slice(0, 10),
+        ethicalSearchLinks,
+        locationLabel,
+        modelUsed: model,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Erro ao executar o Radar de Demanda.';
+      console.error('Gemini Radar Error:', message);
+      return res.status(502).json({ error: `Falha ao consultar o Radar de Demanda: ${message}` });
+    }
+  });
+
+  // --- VIRAL EDUCATIONAL SCRIPTS GENERATOR ---
+  app.post('/api/ai/roteiros-virais', rateLimit(20, 60 * 1000), async (req: Request, res: Response) => {
+    const aiClient = getAiClient();
+    if (!aiClient) {
+      return res.status(503).json({
+        error: 'Serviço de IA não configurado neste servidor. Configure a variável GEMINI_API_KEY.',
+      });
+    }
+    const { legalArea, topic, city, state, trackedLinkUrl, officeName, tone } = req.body ?? {};
+    if (typeof legalArea !== 'string' || legalArea.trim().length < 2 || legalArea.length > 100) {
+      return res.status(400).json({ error: 'Selecione uma área jurídica válida.' });
+    }
+    if (typeof topic !== 'string' || topic.trim().length < 2 || topic.length > 140) {
+      return res.status(400).json({ error: 'Selecione um assunto específico válido.' });
+    }
+    if (typeof city !== 'string' || city.trim().length < 2 || city.length > 100) {
+      return res.status(400).json({ error: 'Informe a cidade alvo.' });
+    }
+
+    const cleanArea = legalArea.trim();
+    const cleanTopic = topic.trim();
+    const cleanCity = city.trim();
+    const cleanState = typeof state === 'string' && state.trim() ? state.trim().toUpperCase().slice(0, 4) : '';
+    const locationLabel = cleanState ? `${cleanCity}/${cleanState}` : cleanCity;
+    const cleanOffice =
+      typeof officeName === 'string' && officeName.trim() ? officeName.trim().slice(0, 120) : 'nosso escritório';
+    const cleanTone =
+      typeof tone === 'string' && tone.trim() ? tone.trim().slice(0, 60) : 'Educativo direto e acolhedor';
+    const safeUrl =
+      typeof trackedLinkUrl === 'string' && /^https?:\/\//i.test(trackedLinkUrl.trim())
+        ? trackedLinkUrl.trim().slice(0, 320)
+        : '';
+
+    const systemInstruction = `Você é um Especialista em Marketing Jurídico Educativo e Conteúdo Viral Ético no Brasil (JURÍDICO LEADS AI).
+REGRAS ÉTICAS INVIOLÁVEIS (PROVIMENTO OAB 205/2021 E LGPD):
+- Crie conteúdo de ALTO ENGAJAMENTO E UTILIDADE PÚBLICA para atrair pessoas que têm uma dor real em ${locationLabel}.
+- NUNCA use promessa de ganho de causa, linguagem sensacionalista/mercantilista, preços ou "consulta grátis garantida".
+- Use ganchos educativos de clareza ("Você sabia?", "3 documentos que evitam dor de cabeça...", "Muita gente em ${cleanCity} passa por isso sem saber...").
+- Sempre conduza o CTA de forma educativa para a pessoa tirar dúvidas no link rastreado fornecido.
+- Retorne EXCLUSIVAMENTE JSON válido no formato solicitado.`;
+
+    const prompt = `Crie um kit completo de conteúdo viral educativo regionalizado para:
+- Cidade/UF: ${locationLabel}
+- Área Jurídica: ${cleanArea}
+- Assunto / Dor específica: ${cleanTopic}
+- Escritório: ${cleanOffice}
+- Tom de voz: ${cleanTone}
+- Link rastreado para CTA: ${safeUrl || '(inserir link rastreado na bio/descrição)'}
+
+Retorne EXCLUSIVAMENTE um objeto JSON com as chaves exatas:
+{
+  "reelsScript": {
+    "hook3s": "Frase de abertura de impacto educativo nos 3 primeiros segundos mencionando a dor real e/ou ${cleanCity}",
+    "body": "Desenvolvimento falado em 3 passos claros (30 a 45 segundos) trazendo clareza prática e documentos importantes",
+    "cta": "Chamada educativa final direcionando para o link do Tira-Dúvidas ou WhatsApp rastreado",
+    "visualTip": "Sugestão prática de cena, texto na tela (headline) e enquadramento para gravar no celular"
+  },
+  "whatsappStatusSlides": [
+    "Tela 1 (Pergunta-gancho curta que chama atenção de quem tem essa dor em ${cleanCity})",
+    "Tela 2 (Explicação educativa em 2 linhas curtas sobre documentos/cuidados)",
+    "Tela 3 (CTA convidando a clicar no link abaixo para usar o Tira-Dúvidas ou tirar dúvida no WhatsApp: ${safeUrl || '[LINK]'})"
+  ],
+  "localGroupPost": "Texto pronto e natural em tom de utilidade pública para publicar em grupos de bairro/cidade no Facebook ou WhatsApp sem parecer spam, já incluindo o link ${safeUrl || '[LINK]'}",
+  "captionAndHashtags": "Legenda pronta para Instagram/TikTok/Shorts com quebra de linha limpa, CTA com o link ${safeUrl || '[LINK na bio]'} e 6 a 8 hashtags locais e temáticas para ${cleanCity}",
+  "oabComplianceNote": "Breve lembrete de conformidade OAB Provimento 205/2021 antes de publicar."
+}`;
+
+    try {
+      const model = 'gemini-4-hydrogen';
+      const response = await aiClient.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
+
+      const raw = (response.text ?? '').trim();
+      const parsed = JSON.parse(raw);
+
+      return res.json({
+        kit: {
+          reelsScript: {
+            hook3s: String(parsed?.reelsScript?.hook3s || ''),
+            body: String(parsed?.reelsScript?.body || ''),
+            cta: String(parsed?.reelsScript?.cta || ''),
+            visualTip: String(parsed?.reelsScript?.visualTip || ''),
+          },
+          whatsappStatusSlides: Array.isArray(parsed?.whatsappStatusSlides)
+            ? parsed.whatsappStatusSlides.map(String).slice(0, 4)
+            : [],
+          localGroupPost: String(parsed?.localGroupPost || ''),
+          captionAndHashtags: String(parsed?.captionAndHashtags || ''),
+          oabComplianceNote:
+            String(parsed?.oabComplianceNote || '') ||
+            'Conteúdo estritamente informativo (Provimento OAB 205/2021). Revise antes de publicar e inclua nome/OAB do escritório.',
+        },
+        locationLabel,
+        modelUsed: model,
+        generatedAt: new Date().toISOString(),
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Erro ao gerar roteiros virais.';
+      console.error('Gemini Roteiros Error:', message);
+      return res.status(502).json({ error: `Falha ao gerar roteiros virais: ${message}` });
+    }
+  });
+
+  // --- DYNAMIC XML SITEMAP ---
+  app.get('/sitemap.xml', (req: Request, res: Response) => {
+    const configuredOrigin = process.env.APP_URL?.trim().replace(/\/+$/, '');
+    const origin = configuredOrigin || `${req.protocol}://${req.get('host')}`;
+    const today = new Date().toISOString().slice(0, 10);
+
+    const featuredCities: { uf: string; slug: string }[] = [
+      { uf: 'sp', slug: 'sao-paulo' },
+      { uf: 'sp', slug: 'campinas' },
+      { uf: 'sp', slug: 'santos' },
+      { uf: 'rj', slug: 'rio-de-janeiro' },
+      { uf: 'mg', slug: 'belo-horizonte' },
+      { uf: 'pr', slug: 'curitiba' },
+      { uf: 'rs', slug: 'porto-alegre' },
+      { uf: 'sc', slug: 'florianopolis' },
+      { uf: 'ba', slug: 'salvador' },
+      { uf: 'pe', slug: 'recife' },
+      { uf: 'ce', slug: 'fortaleza' },
+      { uf: 'df', slug: 'brasilia' },
+      { uf: 'go', slug: 'goiania' },
+    ];
+    const areas = ['previdenciario', 'trabalhista', 'consumidor', 'saude', 'familia', 'bancario'];
+
+    const urls = [
+      `${origin}/`,
+      `${origin}/tira-duvidas`,
+      `${origin}/guia`,
+      ...featuredCities.flatMap((c) => areas.map((a) => `${origin}/guia/${c.uf}/${c.slug}/${a}`)),
+    ];
+
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...urls.map(
+        (loc) =>
+          `  <url><loc>${loc}</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>${
+            loc === `${origin}/` ? '1.0' : '0.8'
+          }</priority></url>`
+      ),
+      '</urlset>',
+    ].join('\n');
+
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    return res.send(xml);
+  });
+
+  return app;
+}
