@@ -7,6 +7,7 @@ import { LoginPage } from './pages/LoginPage';
 import { PublicLandingPage } from './pages/PublicLandingPage';
 import { TiraDuvidasPublicPage } from './pages/TiraDuvidasPublicPage';
 import { TrackedWhatsappRedirect } from './pages/TrackedWhatsappRedirect';
+import { RegionalSeoGuidePage } from './pages/RegionalSeoGuidePage';
 import { OfficeShell } from './pages/office/OfficeShell';
 import { OfficeDashboard } from './pages/office/OfficeDashboard';
 import { TrackingRequestsPage } from './pages/office/TrackingRequestsPage';
@@ -26,11 +27,13 @@ export default function App() {
       <BrowserRouter>
         <AppProvider>
           <Routes>
-            {/* Public Institutional Website, Viral Tira-Dúvidas & Legal Tracked Links */}
+            {/* Public Institutional Website, Viral Tira-Dúvidas, Regional SEO Guides & Legal Tracked Links */}
             <Route path="/" element={<LandingSite />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/lp/:slug" element={<PublicLandingPage />} />
             <Route path="/tira-duvidas" element={<TiraDuvidasPublicPage />} />
+            <Route path="/guia" element={<RegionalSeoGuidePage />} />
+            <Route path="/guia/:uf/:cidadeSlug/:areaId" element={<RegionalSeoGuidePage />} />
             <Route path="/w/:code" element={<TrackedWhatsappRedirect />} />
 
             {/* Multi-Tenant Law Firm Workspace (/app) */}

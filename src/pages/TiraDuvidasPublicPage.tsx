@@ -252,8 +252,14 @@ export const TiraDuvidasPublicPage: React.FC = () => {
           </Link>
           <div className="flex items-center gap-4 text-sm">
             <Link
-              to="/"
+              to="/guia"
               className="hidden sm:inline-flex items-center gap-1.5 text-slate-300 hover:text-white transition-colors"
+            >
+              Guias por Cidade
+            </Link>
+            <Link
+              to="/"
+              className="hidden md:inline-flex items-center gap-1.5 text-slate-300 hover:text-white transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
               Voltar ao início

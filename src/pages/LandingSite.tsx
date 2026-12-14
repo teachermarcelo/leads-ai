@@ -591,6 +591,9 @@ export const LandingSite: React.FC = () => {
             <Link to="/tira-duvidas" className="hover:text-white transition-colors">
               Central Tira-Dúvidas
             </Link>
+            <Link to="/guia" className="hover:text-white transition-colors">
+              Guias por Cidade
+            </Link>
             <Link to="/login" className="hover:text-white transition-colors">
               Acesso Escritório
             </Link>

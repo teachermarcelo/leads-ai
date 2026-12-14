@@ -16,6 +16,7 @@ import {
   ClipboardCheck,
   Copy,
   ExternalLink,
+  Film,
   Filter,
   Globe,
   Inbox,
@@ -34,6 +35,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { useApp } from '../../contexts/AppContext';
+import { ViralScriptsSeoStudio } from '../../components/ViralScriptsSeoStudio';
 import {
   BRAZIL_STATES_CITIES,
   BROAD_LEGAL_AREAS,
@@ -59,7 +61,7 @@ interface RadarResult {
   generatedAt: string;
 }
 
-type HubTab = 'radar' | 'pedidos' | 'whatsapp' | 'cidades';
+type HubTab = 'radar' | 'pedidos' | 'whatsapp' | 'roteiros' | 'cidades';
 
 export const TrackingRequestsPage: React.FC = () => {
   const {
@@ -447,6 +449,7 @@ export const TrackingRequestsPage: React.FC = () => {
               label: `WhatsApp Rastreado & Iscas (${trackedLinks.length})`,
               icon: MessageCircle,
             },
+            { id: 'roteiros', label: 'Roteiros Virais & SEO Local', icon: Film },
             { id: 'cidades', label: 'Mapa por Cidade & Assunto', icon: BarChart3 },
           ] as const
         ).map((tab) => {
@@ -1384,6 +1387,18 @@ export const TrackingRequestsPage: React.FC = () => {
             )}
           </div>
         </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* TAB 5: ROTEIROS VIRAIS (REELS/TIKTOK/STATUS) & PAGINAS SEO        */}
+      {/* ================================================================= */}
+      {activeTab === 'roteiros' && (
+        <ViralScriptsSeoStudio
+          initialUf={radarUf}
+          initialCity={effectiveRadarCity}
+          initialAreaId={radarAreaId}
+          initialTopic={radarTopic}
+        />
       )}
     </div>
   );

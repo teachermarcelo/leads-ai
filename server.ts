@@ -485,6 +485,160 @@ Entregue um dossiê estratégico de alta precisão para o escritório entender e
 });
 
 // -----------------------------------------------------------------------------
+// 4D. VIRAL EDUCATIONAL SCRIPTS GENERATOR (REELS / TIKTOK / WHATSAPP STATUS / GROUPS)
+// -----------------------------------------------------------------------------
+app.post('/api/ai/roteiros-virais', rateLimit(20, 60 * 1000), async (req: Request, res: Response) => {
+  const { legalArea, topic, city, state, trackedLinkUrl, officeName, tone } = req.body ?? {};
+  if (typeof legalArea !== 'string' || legalArea.trim().length < 2 || legalArea.length > 100) {
+    return res.status(400).json({ error: 'Selecione uma área jurídica válida.' });
+  }
+  if (typeof topic !== 'string' || topic.trim().length < 2 || topic.length > 140) {
+    return res.status(400).json({ error: 'Selecione um assunto específico válido.' });
+  }
+  if (typeof city !== 'string' || city.trim().length < 2 || city.length > 100) {
+    return res.status(400).json({ error: 'Informe a cidade alvo.' });
+  }
+
+  const cleanArea = legalArea.trim();
+  const cleanTopic = topic.trim();
+  const cleanCity = city.trim();
+  const cleanState = typeof state === 'string' && state.trim() ? state.trim().toUpperCase().slice(0, 4) : '';
+  const locationLabel = cleanState ? `${cleanCity}/${cleanState}` : cleanCity;
+  const cleanOffice =
+    typeof officeName === 'string' && officeName.trim() ? officeName.trim().slice(0, 120) : 'nosso escritório';
+  const cleanTone =
+    typeof tone === 'string' && tone.trim() ? tone.trim().slice(0, 60) : 'Educativo direto e acolhedor';
+  const safeUrl =
+    typeof trackedLinkUrl === 'string' && /^https?:\/\//i.test(trackedLinkUrl.trim())
+      ? trackedLinkUrl.trim().slice(0, 320)
+      : '';
+
+  const systemInstruction = `Você é um Especialista em Marketing Jurídico Educativo e Conteúdo Viral Ético no Brasil (JURÍDICO LEADS AI).
+REGRAS ÉTICAS INVIOLÁVEIS (PROVIMENTO OAB 205/2021 E LGPD):
+- Crie conteúdo de ALTO ENGAJAMENTO E UTILIDADE PÚBLICA para atrair pessoas que têm uma dor real em ${locationLabel}.
+- NUNCA use promessa de ganho de causa, linguagem sensacionalista/mercantilista, preços ou "consulta grátis garantida".
+- Use ganchos educativos de clareza ("Você sabia?", "3 documentos que evitam dor de cabeça...", "Muita gente em ${cleanCity} passa por isso sem saber...").
+- Sempre conduza o CTA de forma educativa para a pessoa tirar dúvidas no link rastreado fornecido.
+- Retorne EXCLUSIVAMENTE JSON válido no formato solicitado.`;
+
+  const prompt = `Crie um kit completo de conteúdo viral educativo regionalizado para:
+- Cidade/UF: ${locationLabel}
+- Área Jurídica: ${cleanArea}
+- Assunto / Dor específica: ${cleanTopic}
+- Escritório: ${cleanOffice}
+- Tom de voz: ${cleanTone}
+- Link rastreado para CTA: ${safeUrl || '(inserir link rastreado na bio/descrição)'}
+
+Retorne EXCLUSIVAMENTE um objeto JSON com as chaves exatas:
+{
+  "reelsScript": {
+    "hook3s": "Frase de abertura de impacto educativo nos 3 primeiros segundos mencionando a dor real e/ou ${cleanCity}",
+    "body": "Desenvolvimento falado em 3 passos claros (30 a 45 segundos) trazendo clareza prática e documentos importantes",
+    "cta": "Chamada educativa final direcionando para o link do Tira-Dúvidas ou WhatsApp rastreado",
+    "visualTip": "Sugestão prática de cena, texto na tela (headline) e enquadramento para gravar no celular"
+  },
+  "whatsappStatusSlides": [
+    "Tela 1 (Pergunta-gancho curta que chama atenção de quem tem essa dor em ${cleanCity})",
+    "Tela 2 (Explicação educativa em 2 linhas curtas sobre documentos/cuidados)",
+    "Tela 3 (CTA convidando a clicar no link abaixo para usar o Tira-Dúvidas ou tirar dúvida no WhatsApp: ${safeUrl || '[LINK]'})"
+  ],
+  "localGroupPost": "Texto pronto e natural em tom de utilidade pública para publicar em grupos de bairro/cidade no Facebook ou WhatsApp sem parecer spam, já incluindo o link ${safeUrl || '[LINK]'}",
+  "captionAndHashtags": "Legenda pronta para Instagram/TikTok/Shorts com quebra de linha limpa, CTA com o link ${safeUrl || '[LINK na bio]'} e 6 a 8 hashtags locais e temáticas para ${cleanCity}",
+  "oabComplianceNote": "Breve lembrete de conformidade OAB Provimento 205/2021 antes de publicar."
+}`;
+
+  try {
+    const model = 'gemini-4-hydrogen';
+    const response = await aiClient.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        systemInstruction,
+        responseMimeType: 'application/json',
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      },
+    });
+
+    const raw = (response.text ?? '').trim();
+    const parsed = JSON.parse(raw);
+
+    return res.json({
+      kit: {
+        reelsScript: {
+          hook3s: String(parsed?.reelsScript?.hook3s || ''),
+          body: String(parsed?.reelsScript?.body || ''),
+          cta: String(parsed?.reelsScript?.cta || ''),
+          visualTip: String(parsed?.reelsScript?.visualTip || ''),
+        },
+        whatsappStatusSlides: Array.isArray(parsed?.whatsappStatusSlides)
+          ? parsed.whatsappStatusSlides.map(String).slice(0, 4)
+          : [],
+        localGroupPost: String(parsed?.localGroupPost || ''),
+        captionAndHashtags: String(parsed?.captionAndHashtags || ''),
+        oabComplianceNote:
+          String(parsed?.oabComplianceNote || '') ||
+          'Conteúdo estritamente informativo (Provimento OAB 205/2021). Revise antes de publicar e inclua nome/OAB do escritório.',
+      },
+      locationLabel,
+      modelUsed: model,
+      generatedAt: new Date().toISOString(),
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Erro ao gerar roteiros virais.';
+    console.error('Gemini Roteiros Error:', message);
+    return res.status(502).json({ error: `Falha ao gerar roteiros virais: ${message}` });
+  }
+});
+
+// -----------------------------------------------------------------------------
+// 4E. DYNAMIC XML SITEMAP FOR REGIONAL SEO GUIDES
+// -----------------------------------------------------------------------------
+app.get('/sitemap.xml', (req: Request, res: Response) => {
+  const configuredOrigin = process.env.APP_URL?.trim().replace(/\/+$/, '');
+  const origin = configuredOrigin || `${req.protocol}://${req.get('host')}`;
+  const today = new Date().toISOString().slice(0, 10);
+
+  const featuredCities: { uf: string; slug: string }[] = [
+    { uf: 'sp', slug: 'sao-paulo' },
+    { uf: 'sp', slug: 'campinas' },
+    { uf: 'sp', slug: 'santos' },
+    { uf: 'rj', slug: 'rio-de-janeiro' },
+    { uf: 'mg', slug: 'belo-horizonte' },
+    { uf: 'pr', slug: 'curitiba' },
+    { uf: 'rs', slug: 'porto-alegre' },
+    { uf: 'sc', slug: 'florianopolis' },
+    { uf: 'ba', slug: 'salvador' },
+    { uf: 'pe', slug: 'recife' },
+    { uf: 'ce', slug: 'fortaleza' },
+    { uf: 'df', slug: 'brasilia' },
+    { uf: 'go', slug: 'goiania' },
+  ];
+  const areas = ['previdenciario', 'trabalhista', 'consumidor', 'saude', 'familia', 'bancario'];
+
+  const urls = [
+    `${origin}/`,
+    `${origin}/tira-duvidas`,
+    `${origin}/guia`,
+    ...featuredCities.flatMap((c) => areas.map((a) => `${origin}/guia/${c.uf}/${c.slug}/${a}`)),
+  ];
+
+  const xml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+    ...urls.map(
+      (loc) =>
+        `  <url><loc>${loc}</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>${
+          loc === `${origin}/` ? '1.0' : '0.8'
+        }</priority></url>`
+    ),
+    '</urlset>',
+  ].join('\n');
+
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  return res.send(xml);
+});
+
+// -----------------------------------------------------------------------------
 // 5. VITE DEV MIDDLEWARE / PRODUCTION STATIC SERVER
 // -----------------------------------------------------------------------------
 async function startServer() {
