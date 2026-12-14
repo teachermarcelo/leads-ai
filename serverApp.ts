@@ -156,6 +156,57 @@ REGRAS ÉTICAS E DA OAB (PROVIMENTO 205/2021) INVIOLÁVEIS:
 - Finalize SEMPRE com o aviso explícito: "Aviso: Recomendações administrativas e de marketing informativo geradas por IA. Revise todo material sob as diretrizes do Código de Ética da OAB e LGPD antes de publicar."`,
 };
 
+const VALID_BRAZIL_UFS = new Set([
+  'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO',
+  'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI',
+  'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO',
+]);
+
+const ibgeCitiesCache = new Map<string, { cities: string[]; cachedAt: number }>();
+const IBGE_CACHE_TTL_MS = 1000 * 60 * 60 * 24; // 24h
+
+function decodeXmlEntities(input: string): string {
+  return input
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .trim();
+}
+
+async function fetchGoogleNewsSignals(queryText: string): Promise<{ title: string; uri: string }[]> {
+  try {
+    const rssUrl = `https://news.google.com/rss/search?q=${encodeURIComponent(queryText)}&hl=pt-BR&gl=BR&ceid=BR:pt-419`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5500);
+    const resp = await fetch(rssUrl, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'JuridicoLeadsAI/1.0 (Regional Public Signals)' },
+    });
+    clearTimeout(timer);
+    if (!resp.ok) return [];
+    const xml = await resp.text();
+    const items: { title: string; uri: string }[] = [];
+    const itemRegex = /<item>([\s\S]*?)<\/item>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = itemRegex.exec(xml)) !== null && items.length < 8) {
+      const block = match[1];
+      const titleMatch = block.match(/<title>([\s\S]*?)<\/title>/i);
+      const linkMatch = block.match(/<link>([\s\S]*?)<\/link>/i);
+      const title = titleMatch ? decodeXmlEntities(titleMatch[1]) : '';
+      const uri = linkMatch ? decodeXmlEntities(linkMatch[1]) : '';
+      if (title && uri && /^https?:\/\//i.test(uri)) {
+        items.push({ title, uri });
+      }
+    }
+    return items;
+  } catch {
+    return [];
+  }
+}
+
 export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
@@ -165,6 +216,60 @@ export function createApiApp(): express.Express {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
+  });
+
+  // --- HEALTH CHECK ---
+  app.get('/api/health', (_req: Request, res: Response) => {
+    return res.json({
+      status: 'ok',
+      aiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // --- FREE OFFICIAL IBGE LOCALIDADES API PROXY (5.570 MUNICÍPIOS DO BRASIL) ---
+  app.get('/api/localidades/municipios/:uf', rateLimit(120, 60 * 1000), async (req: Request, res: Response) => {
+    const uf = String(req.params.uf || '').trim().toUpperCase();
+    if (!VALID_BRAZIL_UFS.has(uf)) {
+      return res.status(400).json({ error: 'UF inválida. Informe uma sigla de estado brasileiro (ex.: PR, SP, MG).' });
+    }
+
+    const cached = ibgeCitiesCache.get(uf);
+    if (cached && Date.now() - cached.cachedAt < IBGE_CACHE_TTL_MS) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.json({ uf, count: cached.cities.length, cities: cached.cities, source: 'ibge_cache' });
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      const ibgeRes = await fetch(
+        `https://servicodados.ibge.gov.br/api/v1/localidades/estados/${uf}/municipios?orderBy=nome`,
+        { signal: controller.signal }
+      );
+      clearTimeout(timer);
+
+      if (!ibgeRes.ok) {
+        return res.status(502).json({ error: `Serviço oficial do IBGE respondeu com status ${ibgeRes.status}.` });
+      }
+
+      const raw = (await ibgeRes.json()) as Array<{ nome?: string }>;
+      const cities = Array.isArray(raw)
+        ? raw
+            .map((item) => (typeof item?.nome === 'string' ? item.nome.trim() : ''))
+            .filter(Boolean)
+        : [];
+
+      if (cities.length > 0) {
+        ibgeCitiesCache.set(uf, { cities, cachedAt: Date.now() });
+      }
+
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.json({ uf, count: cities.length, cities, source: 'ibge_api' });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Falha ao consultar API do IBGE.';
+      return res.status(502).json({ error: `Não foi possível consultar municípios do IBGE: ${msg}` });
+    }
   });
 
   // --- ADMIN AUTH ---
@@ -329,11 +434,11 @@ export function createApiApp(): express.Express {
       });
     }
     const { legalArea, topic, city, state, question } = req.body ?? {};
-    if (typeof legalArea !== 'string' || legalArea.trim().length < 2 || legalArea.length > 100) {
-      return res.status(400).json({ error: 'Selecione uma área jurídica válida.' });
+    if (typeof legalArea !== 'string' || legalArea.trim().length < 2 || legalArea.length > 160) {
+      return res.status(400).json({ error: 'Informe uma área jurídica válida.' });
     }
-    if (typeof topic !== 'string' || topic.trim().length < 2 || topic.length > 140) {
-      return res.status(400).json({ error: 'Selecione um assunto específico válido.' });
+    if (typeof topic !== 'string' || topic.trim().length < 2 || topic.length > 220) {
+      return res.status(400).json({ error: 'Informe um assunto específico válido.' });
     }
     if (typeof question !== 'string' || question.trim().length < 8 || question.length > 1200) {
       return res.status(400).json({ error: 'Descreva sua dúvida com pelo menos 8 caracteres.' });
@@ -365,63 +470,63 @@ Retorne EXCLUSIVAMENTE um objeto JSON com as chaves exatas:
   "oabNotice": "Aviso educativo obrigatório informando que o conteúdo é informativo e não substitui consulta com advogado(a) da OAB."
 }`;
 
-    try {
-      const model = 'gemini-4-hydrogen';
-      const response = await aiClient.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
-      const raw = (response.text ?? '').trim();
-      const parsed = JSON.parse(raw);
-      return res.json({
-        clarity: {
-          overview: String(parsed.overview || ''),
-          documents: Array.isArray(parsed.documents) ? parsed.documents.map(String).slice(0, 6) : [],
-          attentionPoints: Array.isArray(parsed.attentionPoints) ? parsed.attentionPoints.map(String).slice(0, 5) : [],
-          lawyerQuestions: Array.isArray(parsed.lawyerQuestions) ? parsed.lawyerQuestions.map(String).slice(0, 4) : [],
-          viralWhatsappText: String(parsed.viralWhatsappText || ''),
-          oabNotice:
-            String(parsed.oabNotice || '') ||
-            'Conteúdo exclusivamente educativo e informativo. Não constitui parecer jurídico nem promessa de resultado. Consulte um(a) advogado(a) inscrito(a) na OAB.',
-        },
-        locationLabel,
-        modelUsed: model,
-        generatedAt: new Date().toISOString(),
-      });
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Erro ao gerar clareza educativa.';
-      console.error('Gemini Tira-Dúvidas Error:', message);
-      return res.status(502).json({ error: `Falha ao gerar resposta educativa: ${message}` });
+    const candidateModels = ['gemini-4-hydrogen', 'gemini-2.5-flash'];
+    let lastError = 'Erro ao gerar clareza educativa.';
+    for (const model of candidateModels) {
+      try {
+        const response = await aiClient.models.generateContent({
+          model,
+          contents: prompt,
+          config: {
+            systemInstruction,
+            responseMimeType: 'application/json',
+            ...(model === 'gemini-4-hydrogen'
+              ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+              : {}),
+          },
+        });
+        const raw = (response.text ?? '').trim();
+        const parsed = JSON.parse(raw);
+        return res.json({
+          clarity: {
+            overview: String(parsed.overview || ''),
+            documents: Array.isArray(parsed.documents) ? parsed.documents.map(String).slice(0, 6) : [],
+            attentionPoints: Array.isArray(parsed.attentionPoints) ? parsed.attentionPoints.map(String).slice(0, 5) : [],
+            lawyerQuestions: Array.isArray(parsed.lawyerQuestions) ? parsed.lawyerQuestions.map(String).slice(0, 4) : [],
+            viralWhatsappText: String(parsed.viralWhatsappText || ''),
+            oabNotice:
+              String(parsed.oabNotice || '') ||
+              'Conteúdo exclusivamente educativo e informativo. Não constitui parecer jurídico nem promessa de resultado. Consulte um(a) advogado(a) inscrito(a) na OAB.',
+          },
+          locationLabel,
+          modelUsed: model,
+          generatedAt: new Date().toISOString(),
+        });
+      } catch (err: unknown) {
+        lastError = err instanceof Error ? err.message : 'Erro ao gerar clareza educativa.';
+        console.error(`Gemini Tira-Dúvidas Error (${model}):`, lastError);
+      }
     }
+    return res.status(502).json({ error: `Falha ao gerar resposta educativa: ${lastError}` });
   });
 
-  // --- RADAR DE DEMANDA REGIONAL (GOOGLE SEARCH GROUNDING) ---
+  // --- RADAR DE DEMANDA REGIONAL (GOOGLE SEARCH GROUNDING + SINAIS PÚBLICOS GRATUITOS) ---
   app.post('/api/ai/radar-demanda', rateLimit(20, 60 * 1000), async (req: Request, res: Response) => {
     const aiClient = getAiClient();
-    if (!aiClient) {
-      return res.status(503).json({
-        error: 'Serviço de IA não configurado neste servidor. Configure a variável GEMINI_API_KEY.',
-      });
-    }
     const { legalArea, topic, city, state, painFocus } = req.body ?? {};
-    if (typeof legalArea !== 'string' || legalArea.trim().length < 2 || legalArea.length > 100) {
-      return res.status(400).json({ error: 'Área jurídica obrigatória.' });
+    if (typeof legalArea !== 'string' || legalArea.trim().length < 2 || legalArea.length > 160) {
+      return res.status(400).json({ error: 'Informe uma área jurídica válida.' });
     }
     if (typeof city !== 'string' || city.trim().length < 2 || city.length > 100) {
       return res.status(400).json({ error: 'Informe a cidade para o radar regional.' });
     }
 
     const cleanArea = legalArea.trim();
-    const cleanTopic = typeof topic === 'string' && topic.trim() ? topic.trim().slice(0, 140) : cleanArea;
+    const cleanTopic = typeof topic === 'string' && topic.trim() ? topic.trim().slice(0, 220) : cleanArea;
     const cleanCity = city.trim().slice(0, 100);
     const cleanState = typeof state === 'string' && state.trim() ? state.trim().toUpperCase().slice(0, 4) : '';
     const cleanPain = typeof painFocus === 'string' ? painFocus.trim().slice(0, 240) : '';
-    const locationLabel = cleanState ? `${cleanCity}, ${cleanState}` : cleanCity;
+    const locationLabel = cleanState ? `${cleanCity}/${cleanState}` : cleanCity;
 
     const systemInstruction = `Você é o Radar de Inteligência de Demanda Jurídica do JURÍDICO LEADS AI.
 Sua função é pesquisar sinais públicos reais na web (usando Google Search) sobre as principais DORES, PROBLEMAS RECORRENTES e DÚVIDAS que cidadãos em "${locationLabel}" estão enfrentando no tema "${cleanArea} — ${cleanTopic}".
@@ -470,48 +575,115 @@ Entregue um dossiê estratégico de alta precisão para o escritório entender e
       },
     ];
 
-    try {
-      const model = 'gemini-4-hydrogen';
-      const response = await aiClient.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          systemInstruction,
-          tools: [{ googleSearch: {} }],
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
+    // Fetch free live regional news/public signals in parallel (zero API key required)
+    const rssQuery = `${cleanTopic} ${cleanCity} ${cleanState}`.trim();
+    const rssPromise = fetchGoogleNewsSignals(rssQuery);
 
-      const reportText = response.text?.trim();
-      if (!reportText) {
-        return res.status(502).json({ error: 'Não foi possível gerar o dossiê regional agora.' });
-      }
+    let reportText = '';
+    let usedModel = 'sinais-publicos-ao-vivo';
+    let aiNotice = '';
+    const webSources: { title: string; uri: string }[] = [];
+    const seen = new Set<string>();
 
-      const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
-      const webSources: { title: string; uri: string }[] = [];
-      const seen = new Set<string>();
-      for (const chunk of rawChunks) {
-        const uri = chunk.web?.uri;
-        const title = chunk.web?.title;
-        if (uri && /^https?:\/\//i.test(uri) && !seen.has(uri)) {
-          seen.add(uri);
-          webSources.push({ title: title || uri, uri });
+    if (aiClient) {
+      const candidateModels = ['gemini-4-hydrogen', 'gemini-2.5-flash'];
+      let lastErrMsg = '';
+      for (const model of candidateModels) {
+        try {
+          const response = await aiClient.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              systemInstruction,
+              tools: [{ googleSearch: {} }],
+              ...(model === 'gemini-4-hydrogen'
+                ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+                : {}),
+            },
+          });
+
+          const candidateText = response.text?.trim();
+          if (candidateText) {
+            reportText = candidateText;
+            usedModel = model;
+            const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+            for (const chunk of rawChunks) {
+              const uri = chunk.web?.uri;
+              const title = chunk.web?.title;
+              if (uri && /^https?:\/\//i.test(uri) && !seen.has(uri)) {
+                seen.add(uri);
+                webSources.push({ title: title || uri, uri });
+              }
+            }
+            break;
+          }
+        } catch (err: unknown) {
+          lastErrMsg = err instanceof Error ? err.message : 'Falha na chamada Gemini.';
+          console.error(`Gemini Radar Error (${model}):`, lastErrMsg);
         }
       }
-
-      return res.json({
-        reportText,
-        webSources: webSources.slice(0, 10),
-        ethicalSearchLinks,
-        locationLabel,
-        modelUsed: model,
-        generatedAt: new Date().toISOString(),
-      });
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Erro ao executar o Radar de Demanda.';
-      console.error('Gemini Radar Error:', message);
-      return res.status(502).json({ error: `Falha ao consultar o Radar de Demanda: ${message}` });
+      if (!reportText && lastErrMsg) {
+        const isQuota = /429|RESOURCE_EXHAUSTED|quota/i.test(lastErrMsg);
+        aiNotice = isQuota
+          ? 'Limite momentâneo da cota da IA Gemini atingido — exibindo varredura pública ao vivo (Google Notícias + buscadores éticos) para não interromper sua operação.'
+          : 'IA generativa temporariamente indisponível — exibindo varredura pública ao vivo para esta cidade.';
+      }
+    } else {
+      aiNotice =
+        'GEMINI_API_KEY não configurada neste ambiente — exibindo varredura pública ao vivo (Google Notícias + buscadores éticos). Configure a chave para ativar síntese profunda com IA.';
     }
+
+    const rssSources = await rssPromise;
+    for (const src of rssSources) {
+      if (!seen.has(src.uri)) {
+        seen.add(src.uri);
+        webSources.push(src);
+      }
+    }
+
+    if (!reportText) {
+      const headlinesBlock =
+        rssSources.length > 0
+          ? rssSources.slice(0, 5).map((s, i) => `${i + 1}. ${s.title}`).join('\n')
+          : `- Nenhuma manchete pública recente com a frase exata "${cleanTopic}" em ${locationLabel}; utilize os links de busca aberta acima para monitorar fóruns, Reclame Aqui e comunidades locais.`;
+
+      reportText = `## 1. Mapa das Dores Reais na Região (${locationLabel})
+- **Área analisada:** ${cleanArea}
+- **Dor / Assunto foco:** ${cleanTopic}${cleanPain ? `\n- **Recorte complementar:** ${cleanPain}` : ''}
+- **Sinais públicos coletados em tempo real (${rssSources.length} referências):**
+${headlinesBlock}
+
+## 2. Frases de Busca de Alta Intenção (O que as pessoas digitam em ${cleanCity})
+- "${cleanTopic} o que fazer ${cleanCity}"
+- "direitos ${cleanTopic.toLowerCase()} ${cleanCity} ${cleanState}"
+- "documentos necessários ${cleanTopic.toLowerCase()}"
+- "prazo para resolver ${cleanTopic.toLowerCase()} ${cleanArea.toLowerCase()}"
+- "advogado ${cleanArea.toLowerCase()} ${cleanCity} ${cleanState}"
+
+## 3. Onde as Pessoas Procuram Ajuda Publicamente (Canais Éticos & Comunidades)
+- Pesquisas no Google por guias educativos locais ("${cleanArea} em ${locationLabel}")
+- Reclamações públicas no Reclame Aqui e Procon local envolvendo empresas/serviços de ${cleanCity}
+- Fóruns abertos (Reddit r/ConselhosLegais, Jusbrasil) e grupos comunitários de bairros em ${locationLabel}
+- Status de WhatsApp e vídeos curtos educativos respondendo dúvidas frequentes sem promessa de resultado
+
+## 4. Gancho Viral "Tira-Dúvidas" Pronto para WhatsApp e Redes Sociais
+"Mora em ${locationLabel} e está passando por problemas com ${cleanTopic}? Muita gente perde prazos ou deixa de reunir provas simples por falta de clareza inicial. Montamos um guia Tira-Dúvidas educativo e gratuito para você entender seus direitos e quais documentos organizar primeiro — clique no link rastreado e confira."
+
+## 5. Checklist de Clareza Rápida para Converter Pedidos em Consultas
+- Confirme cidade/UF (${locationLabel}) e data aproximada do ocorrido (controle de prazo/prescrição)
+- Peça que a pessoa separe documentos básicos já disponíveis (contratos, protocolos, prints, comprovantes)
+- Registre o consentimento LGPD no Tira-Dúvidas e encaminhe o resumo estruturado ao advogado(a) OAB responsável`;
+    }
+
+    return res.json({
+      reportText,
+      webSources: webSources.slice(0, 12),
+      ethicalSearchLinks,
+      locationLabel,
+      modelUsed: usedModel,
+      aiNotice: aiNotice || undefined,
+      generatedAt: new Date().toISOString(),
+    });
   });
 
   // --- VIRAL EDUCATIONAL SCRIPTS GENERATOR ---
@@ -523,10 +695,10 @@ Entregue um dossiê estratégico de alta precisão para o escritório entender e
       });
     }
     const { legalArea, topic, city, state, trackedLinkUrl, officeName, tone } = req.body ?? {};
-    if (typeof legalArea !== 'string' || legalArea.trim().length < 2 || legalArea.length > 100) {
+    if (typeof legalArea !== 'string' || legalArea.trim().length < 2 || legalArea.length > 160) {
       return res.status(400).json({ error: 'Selecione uma área jurídica válida.' });
     }
-    if (typeof topic !== 'string' || topic.trim().length < 2 || topic.length > 140) {
+    if (typeof topic !== 'string' || topic.trim().length < 2 || topic.length > 220) {
       return res.status(400).json({ error: 'Selecione um assunto específico válido.' });
     }
     if (typeof city !== 'string' || city.trim().length < 2 || city.length > 100) {

@@ -37,6 +37,11 @@ import {
 import { useApp } from '../../contexts/AppContext';
 import { ViralScriptsSeoStudio } from '../../components/ViralScriptsSeoStudio';
 import {
+  BrazilLocationSelector,
+  LegalAreaTopicSelector,
+  resolveEffectiveAreaAndTopic,
+} from '../../components/BrazilLocationAreaSelector';
+import {
   BRAZIL_STATES_CITIES,
   BROAD_LEGAL_AREAS,
   formatDateBR,
@@ -58,6 +63,7 @@ interface RadarResult {
   ethicalSearchLinks: RadarSearchLink[];
   locationLabel: string;
   modelUsed: string;
+  aiNotice?: string;
   generatedAt: string;
 }
 
@@ -86,7 +92,9 @@ export const TrackingRequestsPage: React.FC = () => {
   );
   const [radarCustomCity, setRadarCustomCity] = useState('');
   const [radarAreaId, setRadarAreaId] = useState(BROAD_LEGAL_AREAS[0].id);
+  const [radarCustomArea, setRadarCustomArea] = useState('');
   const [radarTopic, setRadarTopic] = useState(BROAD_LEGAL_AREAS[0].topics[0]);
+  const [radarCustomTopic, setRadarCustomTopic] = useState('');
   const [radarPainFocus, setRadarPainFocus] = useState('');
   const [radarLoading, setRadarLoading] = useState(false);
   const [radarError, setRadarError] = useState('');
@@ -101,7 +109,9 @@ export const TrackingRequestsPage: React.FC = () => {
   );
   const [linkCustomCity, setLinkCustomCity] = useState('');
   const [linkAreaId, setLinkAreaId] = useState(BROAD_LEGAL_AREAS[0].id);
+  const [linkCustomArea, setLinkCustomArea] = useState('');
   const [linkTopic, setLinkTopic] = useState(BROAD_LEGAL_AREAS[0].topics[0]);
+  const [linkCustomTopic, setLinkCustomTopic] = useState('');
   const [linkPhone, setLinkPhone] = useState(activeOrg?.phone || '');
   const [linkMessage, setLinkMessage] = useState(
     'Olá! Vi o guia educativo Tira-Dúvidas e gostaria de esclarecer uma dúvida sobre o meu caso.'
@@ -115,18 +125,23 @@ export const TrackingRequestsPage: React.FC = () => {
   const [filterChannel, setFilterChannel] = useState<string>('');
   const [convertingId, setConvertingId] = useState<string | null>(null);
 
-  const radarAreaObj = useMemo(
-    () => BROAD_LEGAL_AREAS.find((a) => a.id === radarAreaId) || BROAD_LEGAL_AREAS[0],
-    [radarAreaId]
+  const { areaLabel: effectiveRadarArea, topicLabel: effectiveRadarTopic } = useMemo(
+    () =>
+      resolveEffectiveAreaAndTopic(radarAreaId, radarCustomArea, radarTopic, radarCustomTopic),
+    [radarAreaId, radarCustomArea, radarTopic, radarCustomTopic]
   );
 
-  const linkAreaObj = useMemo(
-    () => BROAD_LEGAL_AREAS.find((a) => a.id === linkAreaId) || BROAD_LEGAL_AREAS[0],
-    [linkAreaId]
+  const { areaLabel: effectiveLinkArea, topicLabel: effectiveLinkTopic } = useMemo(
+    () => resolveEffectiveAreaAndTopic(linkAreaId, linkCustomArea, linkTopic, linkCustomTopic),
+    [linkAreaId, linkCustomArea, linkTopic, linkCustomTopic]
   );
 
-  const effectiveRadarCity = (radarCustomCity.trim() || radarCity).trim() || 'São Paulo';
-  const effectiveLinkCity = (linkCustomCity.trim() || linkCity).trim() || 'São Paulo';
+  const effectiveRadarCity = radarCustomCity.trim()
+    ? `${radarCity} (${radarCustomCity.trim()})`
+    : radarCity.trim() || 'São Paulo';
+  const effectiveLinkCity = linkCustomCity.trim()
+    ? `${linkCity} (${linkCustomCity.trim()})`
+    : linkCity.trim() || 'São Paulo';
 
   // --- KPIS ---
   const totalWhatsappClicks = useMemo(
@@ -229,28 +244,45 @@ export const TrackingRequestsPage: React.FC = () => {
   const handleRunRadar = async (e: React.FormEvent) => {
     e.preventDefault();
     setRadarError('');
+    if (radarAreaId === 'outra' && radarCustomArea.trim().length < 2) {
+      setRadarError('Digite o nome da área jurídica personalizada antes de ativar o radar.');
+      return;
+    }
     setRadarLoading(true);
     try {
       const res = await fetch('/api/ai/radar-demanda', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          legalArea: radarAreaObj.label,
-          topic: radarTopic,
+          legalArea: effectiveRadarArea,
+          topic: effectiveRadarTopic,
           city: effectiveRadarCity,
           state: radarUf,
           painFocus: radarPainFocus.trim(),
         }),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: Partial<RadarResult> & { error?: string } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
       if (!res.ok) {
-        setRadarError(data.error || 'Falha ao consultar o Radar de Demanda.');
-      } else {
-        setRadarResult(data);
+        setRadarError(
+          data.error ||
+            `O servidor respondeu com status ${res.status}. Tente novamente em alguns segundos.`
+        );
+      } else if (data.reportText) {
+        setRadarResult(data as RadarResult);
         notify('success', `Radar regional concluído para ${effectiveRadarCity}/${radarUf}.`);
+      } else {
+        setRadarError('Resposta inesperada do servidor de inteligência. Tente novamente.');
       }
     } catch {
-      setRadarError('Erro de conexão com o servidor de inteligência.');
+      setRadarError(
+        'Não foi possível alcançar o servidor de inteligência. Verifique sua conexão ou tente novamente.'
+      );
     } finally {
       setRadarLoading(false);
     }
@@ -258,18 +290,15 @@ export const TrackingRequestsPage: React.FC = () => {
 
   const handleTurnRadarIntoBait = () => {
     setLinkUf(radarUf);
-    const ufCities = BRAZIL_STATES_CITIES[radarUf]?.cities || [];
-    if (ufCities.includes(effectiveRadarCity)) {
-      setLinkCity(effectiveRadarCity);
-      setLinkCustomCity('');
-    } else {
-      setLinkCustomCity(effectiveRadarCity);
-    }
+    setLinkCity(radarCity);
+    setLinkCustomCity(radarCustomCity);
     setLinkAreaId(radarAreaId);
+    setLinkCustomArea(radarCustomArea);
     setLinkTopic(radarTopic);
-    setLinkTitle(`Tira-Dúvidas: ${radarTopic} (${effectiveRadarCity}/${radarUf})`);
+    setLinkCustomTopic(radarCustomTopic);
+    setLinkTitle(`Tira-Dúvidas: ${effectiveRadarTopic} (${effectiveRadarCity}/${radarUf})`);
     setLinkMessage(
-      `Olá! Sou de ${effectiveRadarCity}/${radarUf} e vi o guia educativo sobre "${radarTopic}". Gostaria de tirar uma dúvida sobre o meu caso.`
+      `Olá! Sou de ${effectiveRadarCity}/${radarUf} e vi o guia educativo sobre "${effectiveRadarTopic}". Gostaria de tirar uma dúvida sobre o meu caso.`
     );
     setActiveTab('whatsapp');
     notify('info', 'Campos preenchidos! Informe seu WhatsApp e gere o link rastreado.');
@@ -284,8 +313,8 @@ export const TrackingRequestsPage: React.FC = () => {
     setCreatingLink(true);
     const code = await createTrackedLink({
       title: linkTitle.trim(),
-      legalArea: linkAreaObj.label,
-      topic: linkTopic,
+      legalArea: effectiveLinkArea,
+      topic: effectiveLinkTopic,
       city: effectiveLinkCity,
       state: linkUf,
       whatsappPhone: linkPhone,
@@ -493,92 +522,29 @@ export const TrackingRequestsPage: React.FC = () => {
               </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Estado (UF)</label>
-                <select
-                  value={radarUf}
-                  onChange={(e) => {
-                    const uf = e.target.value;
-                    setRadarUf(uf);
-                    setRadarCity(BRAZIL_STATES_CITIES[uf]?.cities[0] || '');
-                    setRadarCustomCity('');
-                  }}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                >
-                  {Object.entries(BRAZIL_STATES_CITIES).map(([uf, info]) => (
-                    <option key={uf} value={uf}>
-                      {uf} — {info.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Cidade</label>
-                <select
-                  value={radarCity}
-                  onChange={(e) => {
-                    setRadarCity(e.target.value);
-                    setRadarCustomCity('');
-                  }}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                >
-                  {(BRAZIL_STATES_CITIES[radarUf]?.cities || []).map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            <BrazilLocationSelector
+              uf={radarUf}
+              city={radarCity}
+              onChangeUf={setRadarUf}
+              onChangeCity={setRadarCity}
+              customLocality={radarCustomCity}
+              onChangeCustomLocality={setRadarCustomCity}
+              showCustomLocality
+            />
 
-            <div>
-              <label className="block text-xs font-semibold mb-1">
-                Ou digite qualquer outra cidade/bairro
-              </label>
-              <input
-                type="text"
-                value={radarCustomCity}
-                onChange={(e) => setRadarCustomCity(e.target.value)}
-                placeholder="Ex: Santo André, Piracicaba, Zona Leste SP..."
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1">Área Jurídica</label>
-              <select
-                value={radarAreaId}
-                onChange={(e) => {
-                  const id = e.target.value;
-                  setRadarAreaId(id);
-                  const found = BROAD_LEGAL_AREAS.find((a) => a.id === id);
-                  if (found) setRadarTopic(found.topics[0]);
-                }}
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-              >
-                {BROAD_LEGAL_AREAS.map((area) => (
-                  <option key={area.id} value={area.id}>
-                    {area.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold mb-1">Assunto / Dor Específica</label>
-              <select
-                value={radarTopic}
-                onChange={(e) => setRadarTopic(e.target.value)}
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-              >
-                {radarAreaObj.topics.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <LegalAreaTopicSelector
+              areaId={radarAreaId}
+              customAreaLabel={radarCustomArea}
+              topic={radarTopic}
+              customTopic={radarCustomTopic}
+              onChangeAreaId={(nextId, defaultTopic) => {
+                setRadarAreaId(nextId);
+                setRadarTopic(defaultTopic);
+              }}
+              onChangeCustomAreaLabel={setRadarCustomArea}
+              onChangeTopic={setRadarTopic}
+              onChangeCustomTopic={setRadarCustomTopic}
+            />
 
             <div>
               <label className="block text-xs font-semibold mb-1">
@@ -693,12 +659,17 @@ export const TrackingRequestsPage: React.FC = () => {
 
                 {/* AI Grounded Intelligence Report */}
                 <div className="bg-white dark:bg-[#101827] border border-slate-200 dark:border-slate-800 rounded-xl p-6 shadow-sm space-y-4">
+                  {radarResult.aiNotice && (
+                    <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200">
+                      {radarResult.aiNotice}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
                     <div>
                       <span className="text-xs font-semibold uppercase tracking-wider text-[#C6A15B]">
                         Dossiê de Inteligência Regional • {radarResult.locationLabel}
                       </span>
-                      <h3 className="text-base font-bold mt-0.5">{radarTopic}</h3>
+                      <h3 className="text-base font-bold mt-0.5">{effectiveRadarTopic}</h3>
                     </div>
                     <button
                       type="button"
@@ -1061,91 +1032,30 @@ export const TrackingRequestsPage: React.FC = () => {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Estado (UF)</label>
-                <select
-                  value={linkUf}
-                  onChange={(e) => {
-                    const uf = e.target.value;
-                    setLinkUf(uf);
-                    setLinkCity(BRAZIL_STATES_CITIES[uf]?.cities[0] || '');
-                    setLinkCustomCity('');
-                  }}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                >
-                  {Object.entries(BRAZIL_STATES_CITIES).map(([uf, info]) => (
-                    <option key={uf} value={uf}>
-                      {uf} — {info.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Cidade</label>
-                <select
-                  value={linkCity}
-                  onChange={(e) => {
-                    setLinkCity(e.target.value);
-                    setLinkCustomCity('');
-                  }}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                >
-                  {(BRAZIL_STATES_CITIES[linkUf]?.cities || []).map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            <BrazilLocationSelector
+              uf={linkUf}
+              city={linkCity}
+              onChangeUf={setLinkUf}
+              onChangeCity={setLinkCity}
+              customLocality={linkCustomCity}
+              onChangeCustomLocality={setLinkCustomCity}
+              showCustomLocality
+              compact
+            />
 
-            <div>
-              <label className="block text-xs font-semibold mb-1">Outra cidade (opcional)</label>
-              <input
-                type="text"
-                value={linkCustomCity}
-                onChange={(e) => setLinkCustomCity(e.target.value)}
-                placeholder="Digite se não estiver na lista acima"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-3">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Área Jurídica</label>
-                <select
-                  value={linkAreaId}
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    setLinkAreaId(id);
-                    const found = BROAD_LEGAL_AREAS.find((a) => a.id === id);
-                    if (found) setLinkTopic(found.topics[0]);
-                  }}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                >
-                  {BROAD_LEGAL_AREAS.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Assunto Específico</label>
-                <select
-                  value={linkTopic}
-                  onChange={(e) => setLinkTopic(e.target.value)}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                >
-                  {linkAreaObj.topics.map((t) => (
-                    <option key={t} value={t}>
-                      {t}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            <LegalAreaTopicSelector
+              areaId={linkAreaId}
+              customAreaLabel={linkCustomArea}
+              topic={linkTopic}
+              customTopic={linkCustomTopic}
+              onChangeAreaId={(nextId, defaultTopic) => {
+                setLinkAreaId(nextId);
+                setLinkTopic(defaultTopic);
+              }}
+              onChangeCustomAreaLabel={setLinkCustomArea}
+              onChangeTopic={setLinkTopic}
+              onChangeCustomTopic={setLinkCustomTopic}
+            />
 
             <div>
               <label className="block text-xs font-semibold mb-1">
@@ -1397,7 +1307,7 @@ export const TrackingRequestsPage: React.FC = () => {
           initialUf={radarUf}
           initialCity={effectiveRadarCity}
           initialAreaId={radarAreaId}
-          initialTopic={radarTopic}
+          initialTopic={effectiveRadarTopic}
         />
       )}
     </div>

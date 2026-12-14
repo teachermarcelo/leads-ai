@@ -17,6 +17,11 @@ import {
   Users,
 } from 'lucide-react';
 import { useApp } from '../contexts/AppContext';
+import {
+  BrazilLocationSelector,
+  LegalAreaTopicSelector,
+  resolveEffectiveAreaAndTopic,
+} from './BrazilLocationAreaSelector';
 import { BRAZIL_STATES_CITIES, BROAD_LEGAL_AREAS, slugify } from '../types';
 
 interface ViralScriptKit {
@@ -56,7 +61,9 @@ export const ViralScriptsSeoStudio: React.FC<{
   );
   const [customCity, setCustomCity] = useState('');
   const [areaId, setAreaId] = useState(initialAreaId || BROAD_LEGAL_AREAS[0].id);
+  const [customArea, setCustomArea] = useState('');
   const [topic, setTopic] = useState(initialTopic || BROAD_LEGAL_AREAS[0].topics[0]);
+  const [customTopic, setCustomTopic] = useState('');
   const [tone, setTone] = useState<string>(TONE_OPTIONS[0]);
   const [ctaMode, setCtaMode] = useState<string>('tira_duvidas');
 
@@ -70,8 +77,15 @@ export const ViralScriptsSeoStudio: React.FC<{
     [areaId]
   );
 
-  const activeCity = (customCity.trim() || city).trim() || 'São Paulo';
-  const citySlug = slugify(activeCity) || 'sao-paulo';
+  const { areaLabel: effectiveAreaLabel, topicLabel: effectiveTopicLabel } = useMemo(
+    () => resolveEffectiveAreaAndTopic(areaId, customArea, topic, customTopic),
+    [areaId, customArea, topic, customTopic]
+  );
+
+  const activeCity = customCity.trim()
+    ? `${city} (${customCity.trim()})`
+    : city.trim() || 'São Paulo';
+  const citySlug = slugify(city.trim() || 'sao-paulo') || 'sao-paulo';
 
   const regionalSeoPath = `/guia/${uf.toLowerCase()}/${citySlug}/${currentArea.id}${
     activeOrg?.id ? `?org=${encodeURIComponent(activeOrg.id)}` : ''
@@ -84,10 +98,10 @@ export const ViralScriptsSeoStudio: React.FC<{
     url.searchParams.set('uf', uf);
     url.searchParams.set('cidade', activeCity);
     url.searchParams.set('area', currentArea.id);
-    url.searchParams.set('assunto', topic);
+    url.searchParams.set('assunto', effectiveTopicLabel);
     url.searchParams.set('ref', `viral_${citySlug}`);
     return url.toString();
-  }, [activeOrg?.id, uf, activeCity, currentArea.id, topic, citySlug]);
+  }, [activeOrg?.id, uf, activeCity, currentArea.id, effectiveTopicLabel, citySlug]);
 
   const selectedTrackedUrl = useMemo(() => {
     if (ctaMode === 'tira_duvidas') return regionalTiraDuvidasUrl;
@@ -117,8 +131,8 @@ export const ViralScriptsSeoStudio: React.FC<{
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          legalArea: currentArea.label,
-          topic,
+          legalArea: effectiveAreaLabel,
+          topic: effectiveTopicLabel,
           city: activeCity,
           state: uf,
           trackedLinkUrl: selectedTrackedUrl,
@@ -126,10 +140,16 @@ export const ViralScriptsSeoStudio: React.FC<{
           tone,
         }),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: { kit?: ViralScriptKit; error?: string } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
       if (!res.ok) {
-        setError(data.error || 'Falha ao gerar o kit viral.');
-      } else {
+        setError(data.error || `Falha ao gerar o kit viral (status ${res.status}).`);
+      } else if (data.kit) {
         setKit(data.kit);
         notify('success', `Kit viral gerado para ${activeCity}/${uf}!`);
       }
@@ -154,7 +174,7 @@ export const ViralScriptsSeoStudio: React.FC<{
             Páginas SEO Indexáveis pelo Google (Por Cidade + Assunto)
           </div>
           <h2 className="text-lg font-bold">
-            Página Regional Pronta: {currentArea.label} em {activeCity}/{uf}
+            Página Regional Pronta: {effectiveAreaLabel} em {activeCity}/{uf}
           </h2>
           <p className="text-xs text-slate-300 leading-relaxed">
             Cada página gera título otimizado, meta description, OpenGraph e Schema.org{' '}
@@ -214,91 +234,30 @@ export const ViralScriptsSeoStudio: React.FC<{
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold mb-1">Estado (UF)</label>
-              <select
-                value={uf}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setUf(next);
-                  setCity(BRAZIL_STATES_CITIES[next]?.cities[0] || '');
-                  setCustomCity('');
-                }}
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-              >
-                {Object.entries(BRAZIL_STATES_CITIES).map(([k, info]) => (
-                  <option key={k} value={k}>
-                    {k} — {info.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+          <BrazilLocationSelector
+            uf={uf}
+            city={city}
+            onChangeUf={setUf}
+            onChangeCity={setCity}
+            customLocality={customCity}
+            onChangeCustomLocality={setCustomCity}
+            showCustomLocality
+            compact
+          />
 
-            <div>
-              <label className="block text-xs font-semibold mb-1">Cidade</label>
-              <select
-                value={city}
-                onChange={(e) => {
-                  setCity(e.target.value);
-                  setCustomCity('');
-                }}
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-              >
-                {(BRAZIL_STATES_CITIES[uf]?.cities || []).map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold mb-1">Outra cidade (opcional)</label>
-            <input
-              type="text"
-              value={customCity}
-              onChange={(e) => setCustomCity(e.target.value)}
-              placeholder="Ex: Jundiaí, Maringá, Contagem..."
-              className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold mb-1">Área Jurídica</label>
-            <select
-              value={areaId}
-              onChange={(e) => {
-                const next = e.target.value;
-                setAreaId(next);
-                const found = BROAD_LEGAL_AREAS.find((a) => a.id === next);
-                if (found) setTopic(found.topics[0]);
-              }}
-              className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-            >
-              {BROAD_LEGAL_AREAS.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold mb-1">Dor / Assunto Específico</label>
-            <select
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
-              className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-            >
-              {currentArea.topics.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </div>
+          <LegalAreaTopicSelector
+            areaId={areaId}
+            customAreaLabel={customArea}
+            topic={topic}
+            customTopic={customTopic}
+            onChangeAreaId={(nextId, defaultTopic) => {
+              setAreaId(nextId);
+              setTopic(defaultTopic);
+            }}
+            onChangeCustomAreaLabel={setCustomArea}
+            onChangeTopic={setTopic}
+            onChangeCustomTopic={setCustomTopic}
+          />
 
           <div>
             <label className="block text-xs font-semibold mb-1">

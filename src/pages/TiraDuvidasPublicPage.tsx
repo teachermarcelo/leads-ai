@@ -20,6 +20,11 @@ import {
 } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { BrandLogo } from '../components/BrandLogo';
+import {
+  BrazilLocationSelector,
+  LegalAreaTopicSelector,
+  resolveEffectiveAreaAndTopic,
+} from '../components/BrazilLocationAreaSelector';
 import { BRAZIL_STATES_CITIES, BROAD_LEGAL_AREAS } from '../types';
 
 interface ClarityResult {
@@ -52,13 +57,10 @@ export const TiraDuvidasPublicPage: React.FC = () => {
 
   const [stateUf, setStateUf] = useState(initialUf);
   const [city, setCity] = useState(paramCity || BRAZIL_STATES_CITIES[initialUf].cities[0]);
-  const [customCity, setCustomCity] = useState(
-    paramCity && !BRAZIL_STATES_CITIES[initialUf].cities.includes(paramCity) ? paramCity : ''
-  );
   const [selectedAreaId, setSelectedAreaId] = useState(initialAreaObj.id);
-  const [selectedTopic, setSelectedTopic] = useState(
-    paramTopic || initialAreaObj.topics[0]
-  );
+  const [customAreaLabel, setCustomAreaLabel] = useState('');
+  const [selectedTopic, setSelectedTopic] = useState(paramTopic || initialAreaObj.topics[0]);
+  const [customTopic, setCustomTopic] = useState('');
   const [question, setQuestion] = useState('');
 
   const [loadingClarity, setLoadingClarity] = useState(false);
@@ -80,22 +82,13 @@ export const TiraDuvidasPublicPage: React.FC = () => {
     [selectedAreaId]
   );
 
-  const activeCity = (customCity.trim() || city).trim() || 'São Paulo';
+  const { areaLabel: effectiveAreaLabel, topicLabel: effectiveTopicLabel } = useMemo(
+    () =>
+      resolveEffectiveAreaAndTopic(selectedAreaId, customAreaLabel, selectedTopic, customTopic),
+    [selectedAreaId, customAreaLabel, selectedTopic, customTopic]
+  );
 
-  const handleStateChange = (nextUf: string) => {
-    setStateUf(nextUf);
-    const list = BRAZIL_STATES_CITIES[nextUf]?.cities || [];
-    setCity(list[0] || '');
-    setCustomCity('');
-  };
-
-  const handleAreaChange = (areaId: string) => {
-    setSelectedAreaId(areaId);
-    const areaObj = BROAD_LEGAL_AREAS.find((a) => a.id === areaId);
-    if (areaObj) {
-      setSelectedTopic(areaObj.topics[0]);
-    }
-  };
+  const activeCity = city.trim() || 'São Paulo';
 
   const buildShareableUrl = (refTag = 'wa_viral') => {
     const url = new URL('/tira-duvidas', window.location.origin);
@@ -103,7 +96,7 @@ export const TiraDuvidasPublicPage: React.FC = () => {
     url.searchParams.set('uf', stateUf);
     url.searchParams.set('cidade', activeCity);
     url.searchParams.set('area', currentArea.id);
-    url.searchParams.set('assunto', selectedTopic);
+    url.searchParams.set('assunto', effectiveTopicLabel);
     url.searchParams.set('ref', refTag);
     return url.toString();
   };
@@ -122,17 +115,25 @@ export const TiraDuvidasPublicPage: React.FC = () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          legalArea: currentArea.label,
-          topic: selectedTopic,
+          legalArea: effectiveAreaLabel,
+          topic: effectiveTopicLabel,
           city: activeCity,
           state: stateUf,
           question: question.trim(),
         }),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: { clarity?: ClarityResult; error?: string } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
       if (!res.ok) {
-        setClarityError(data.error || 'Não foi possível gerar a explicação educativa agora.');
-      } else {
+        setClarityError(
+          data.error || `Não foi possível gerar a explicação educativa agora (status ${res.status}).`
+        );
+      } else if (data.clarity) {
         setClarity(data.clarity);
       }
     } catch {
@@ -156,9 +157,9 @@ export const TiraDuvidasPublicPage: React.FC = () => {
     const shareUrl = buildShareableUrl('wa_viral');
     const hookText =
       clarity?.viralWhatsappText ||
-      `Olha esse Tira-Dúvidas Jurídico gratuito sobre ${selectedTopic} em ${activeCity}/${stateUf} — explica os documentos e direitos de forma clara:`;
+      `Olha esse Tira-Dúvidas Jurídico gratuito sobre ${effectiveTopicLabel} em ${activeCity}/${stateUf} — explica os documentos e direitos de forma clara:`;
     return `https://wa.me/?text=${encodeURIComponent(`${hookText}\n\n${shareUrl}`)}`;
-  }, [clarity, selectedTopic, activeCity, stateUf, currentArea.id, paramOrgId]);
+  }, [clarity, effectiveTopicLabel, activeCity, stateUf, currentArea.id, paramOrgId]);
 
   const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -181,7 +182,7 @@ export const TiraDuvidasPublicPage: React.FC = () => {
     setSubmittingRequest(true);
     const inquiryId = `inq_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
     const questionText =
-      question.trim() || `Solicitação de clareza educativa sobre ${selectedTopic} em ${activeCity}/${stateUf}.`;
+      question.trim() || `Solicitação de clareza educativa sobre ${effectiveTopicLabel} em ${activeCity}/${stateUf}.`;
     const claritySummary = clarity
       ? `${clarity.overview}\n\nDocumentos sugeridos: ${clarity.documents.join('; ')}`.slice(0, 2000)
       : undefined;
@@ -194,8 +195,8 @@ export const TiraDuvidasPublicPage: React.FC = () => {
         ...(email.trim() ? { email: email.trim().slice(0, 200) } : {}),
         city: activeCity.slice(0, 100),
         state: stateUf.slice(0, 4),
-        legalArea: currentArea.label.slice(0, 100),
-        topic: selectedTopic.slice(0, 140),
+        legalArea: effectiveAreaLabel.slice(0, 100),
+        topic: effectiveTopicLabel.slice(0, 140),
         question: questionText.slice(0, 1500),
         ...(claritySummary ? { aiClaritySummary: claritySummary } : {}),
         sourceChannel: paramRef ? 'tira_duvidas_viral' : 'busca_regional',
@@ -216,7 +217,7 @@ export const TiraDuvidasPublicPage: React.FC = () => {
           phone: cleanWhatsapp.slice(0, 40),
           ...(email.trim() ? { email: email.trim().slice(0, 200) } : {}),
           specialty: currentArea.specialty,
-          category: `${currentArea.label} — ${selectedTopic}`.slice(0, 120),
+          category: `${effectiveAreaLabel} — ${effectiveTopicLabel}`.slice(0, 120),
           status: 'novo_contato',
           source: `Tira-Dúvidas (${activeCity}/${stateUf})`,
           city: activeCity.slice(0, 100),
@@ -325,93 +326,26 @@ export const TiraDuvidasPublicPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid sm:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Estado (UF)
-                </label>
-                <select
-                  value={stateUf}
-                  onChange={(e) => handleStateChange(e.target.value)}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                >
-                  {Object.entries(BRAZIL_STATES_CITIES).map(([uf, info]) => (
-                    <option key={uf} value={uf}>
-                      {uf} — {info.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <BrazilLocationSelector
+              uf={stateUf}
+              city={city}
+              onChangeUf={setStateUf}
+              onChangeCity={setCity}
+            />
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Cidade Principal
-                </label>
-                <select
-                  value={city}
-                  onChange={(e) => {
-                    setCity(e.target.value);
-                    setCustomCity('');
-                  }}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                >
-                  {(BRAZIL_STATES_CITIES[stateUf]?.cities || []).map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Ou digite outra cidade
-                </label>
-                <input
-                  type="text"
-                  value={customCity}
-                  onChange={(e) => setCustomCity(e.target.value)}
-                  placeholder="Ex: Jundiaí"
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                />
-              </div>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Área Jurídica
-                </label>
-                <select
-                  value={selectedAreaId}
-                  onChange={(e) => handleAreaChange(e.target.value)}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                >
-                  {BROAD_LEGAL_AREAS.map((area) => (
-                    <option key={area.id} value={area.id}>
-                      {area.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Assunto / Problema Específico
-                </label>
-                <select
-                  value={selectedTopic}
-                  onChange={(e) => setSelectedTopic(e.target.value)}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
-                >
-                  {currentArea.topics.map((topic) => (
-                    <option key={topic} value={topic}>
-                      {topic}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            <LegalAreaTopicSelector
+              areaId={selectedAreaId}
+              customAreaLabel={customAreaLabel}
+              topic={selectedTopic}
+              customTopic={customTopic}
+              onChangeAreaId={(nextId, defaultTopic) => {
+                setSelectedAreaId(nextId);
+                setSelectedTopic(defaultTopic);
+              }}
+              onChangeCustomAreaLabel={setCustomAreaLabel}
+              onChangeTopic={setSelectedTopic}
+              onChangeCustomTopic={setCustomTopic}
+            />
 
             <div>
               <div className="flex items-center justify-between mb-1.5">
@@ -489,7 +423,7 @@ export const TiraDuvidasPublicPage: React.FC = () => {
                   <span className="text-xs font-semibold uppercase tracking-wider text-[#C6A15B]">
                     Guia Educativo • {activeCity}/{stateUf}
                   </span>
-                  <h3 className="text-xl font-bold mt-0.5">{selectedTopic}</h3>
+                  <h3 className="text-xl font-bold mt-0.5">{effectiveTopicLabel}</h3>
                 </div>
                 <a
                   href={whatsappShareHref}
@@ -584,7 +518,7 @@ export const TiraDuvidasPublicPage: React.FC = () => {
                 <div className="space-y-1">
                   <h3 className="text-base font-bold">Pedido registrado com sucesso!</h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Sua dúvida sobre <strong>{selectedTopic}</strong> ({activeCity}/{stateUf}) foi
+                    Sua dúvida sobre <strong>{effectiveTopicLabel}</strong> ({activeCity}/{stateUf}) foi
                     encaminhada com rastreamento e registro de consentimento LGPD para triagem administrativa.
                   </p>
                 </div>
@@ -622,7 +556,7 @@ export const TiraDuvidasPublicPage: React.FC = () => {
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-500">Assunto:</span>
-                    <span className="font-semibold text-right">{selectedTopic}</span>
+                    <span className="font-semibold text-right">{effectiveTopicLabel}</span>
                   </div>
                 </div>
 
@@ -715,7 +649,7 @@ export const TiraDuvidasPublicPage: React.FC = () => {
             </h3>
             <p className="text-xs text-slate-300 leading-relaxed">
               Compartilhe este Tira-Dúvidas educativo no WhatsApp. Quem abrir pelo seu link já cai
-              direto no assunto <strong>{selectedTopic}</strong> em <strong>{activeCity}/{stateUf}</strong>.
+              direto no assunto <strong>{effectiveTopicLabel}</strong> em <strong>{activeCity}/{stateUf}</strong>.
             </p>
             <a
               href={whatsappShareHref}

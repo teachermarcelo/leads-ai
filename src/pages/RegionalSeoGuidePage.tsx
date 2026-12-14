@@ -18,6 +18,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
+import { useIbgeCities } from '../hooks/useIbgeCities';
 import { BRAZIL_STATES_CITIES, BROAD_LEGAL_AREAS, slugify } from '../types';
 
 function unslugifyCity(slug: string, uf: string): string {
@@ -73,9 +74,26 @@ export const RegionalSeoGuidePage: React.FC = () => {
   // Directory explorer state (when on /guia)
   const [dirUf, setDirUf] = useState(resolvedUf);
   const [dirCity, setDirCity] = useState(resolvedCity);
-  const [dirCustomCity, setDirCustomCity] = useState('');
+  const [dirCityFilter, setDirCityFilter] = useState('');
   const [dirAreaId, setDirAreaId] = useState(resolvedArea.id);
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
+  const { cities: dirIbgeCities, loading: dirCitiesLoading } = useIbgeCities(dirUf);
+
+  const filteredDirCities = useMemo(() => {
+    const q = dirCityFilter
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+    if (!q) return dirIbgeCities;
+    return dirIbgeCities.filter((c) =>
+      c
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .includes(q)
+    );
+  }, [dirIbgeCities, dirCityFilter]);
 
   const faqs = useMemo(() => {
     const cityUf = `${resolvedCity}/${resolvedUf}`;
@@ -200,7 +218,9 @@ export const RegionalSeoGuidePage: React.FC = () => {
 
   const handleOpenSelectedGuide = (e: React.FormEvent) => {
     e.preventDefault();
-    const targetCity = (dirCustomCity.trim() || dirCity).trim() || 'São Paulo';
+    const targetCity =
+      (filteredDirCities.includes(dirCity) ? dirCity : filteredDirCities[0] || dirCity).trim() ||
+      'São Paulo';
     const orgSuffix = paramOrgId ? `?org=${encodeURIComponent(paramOrgId)}` : '';
     navigate(`/guia/${dirUf.toLowerCase()}/${slugify(targetCity)}/${dirAreaId}${orgSuffix}`);
   };
@@ -273,7 +293,7 @@ export const RegionalSeoGuidePage: React.FC = () => {
                     const next = e.target.value;
                     setDirUf(next);
                     setDirCity(BRAZIL_STATES_CITIES[next]?.cities[0] || '');
-                    setDirCustomCity('');
+                    setDirCityFilter('');
                   }}
                   className="w-full h-10 px-3 rounded-lg bg-[#101827] border border-white/15 text-sm text-white"
                 >
@@ -287,35 +307,48 @@ export const RegionalSeoGuidePage: React.FC = () => {
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  Cidade
+                  Filtrar cidade ({dirCitiesLoading ? 'IBGE...' : `${dirIbgeCities.length} IBGE`})
+                </label>
+                <input
+                  type="text"
+                  value={dirCityFilter}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setDirCityFilter(val);
+                    const q = val
+                      .normalize('NFD')
+                      .replace(/[\u0300-\u036f]/g, '')
+                      .toLowerCase()
+                      .trim();
+                    const first = dirIbgeCities.find((c) =>
+                      c
+                        .normalize('NFD')
+                        .replace(/[\u0300-\u036f]/g, '')
+                        .toLowerCase()
+                        .includes(q)
+                    );
+                    if (first) setDirCity(first);
+                  }}
+                  placeholder={`Buscar cidade em ${dirUf}...`}
+                  className="w-full h-10 px-3 rounded-lg bg-[#101827] border border-white/15 text-sm text-white placeholder:text-slate-400"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
+                  Cidade (IBGE)
                 </label>
                 <select
-                  value={dirCity}
-                  onChange={(e) => {
-                    setDirCity(e.target.value);
-                    setDirCustomCity('');
-                  }}
+                  value={filteredDirCities.includes(dirCity) ? dirCity : filteredDirCities[0] || dirCity}
+                  onChange={(e) => setDirCity(e.target.value)}
                   className="w-full h-10 px-3 rounded-lg bg-[#101827] border border-white/15 text-sm text-white"
                 >
-                  {(BRAZIL_STATES_CITIES[dirUf]?.cities || []).map((c) => (
+                  {filteredDirCities.map((c) => (
                     <option key={c} value={c}>
                       {c}
                     </option>
                   ))}
                 </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  Ou digite sua cidade
-                </label>
-                <input
-                  type="text"
-                  value={dirCustomCity}
-                  onChange={(e) => setDirCustomCity(e.target.value)}
-                  placeholder="Ex: Ribeirão Preto"
-                  className="w-full h-10 px-3 rounded-lg bg-[#101827] border border-white/15 text-sm text-white placeholder:text-slate-400"
-                />
               </div>
 
               <div>
@@ -327,7 +360,7 @@ export const RegionalSeoGuidePage: React.FC = () => {
                   onChange={(e) => setDirAreaId(e.target.value)}
                   className="w-full h-10 px-3 rounded-lg bg-[#101827] border border-white/15 text-sm text-white"
                 >
-                  {BROAD_LEGAL_AREAS.map((a) => (
+                  {BROAD_LEGAL_AREAS.filter((a) => a.id !== 'outra').map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.label}
                     </option>
