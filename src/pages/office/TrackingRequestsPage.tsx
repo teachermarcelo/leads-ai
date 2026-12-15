@@ -42,6 +42,12 @@ import {
   resolveEffectiveAreaAndTopic,
 } from '../../components/BrazilLocationAreaSelector';
 import {
+  DiscoveredKeyword,
+  GoogleSeoLeadEngineCard,
+  RegionalNewsItem,
+  SeoBlueprint,
+} from '../../components/GoogleSeoLeadEngineCard';
+import {
   BRAZIL_STATES_CITIES,
   BROAD_LEGAL_AREAS,
   formatDateBR,
@@ -61,6 +67,9 @@ interface RadarResult {
   reportText: string;
   webSources: { title: string; uri: string }[];
   ethicalSearchLinks: RadarSearchLink[];
+  googleKeywords?: DiscoveredKeyword[];
+  seoBlueprint?: SeoBlueprint;
+  regionalNews?: RegionalNewsItem[];
   locationLabel: string;
   modelUsed: string;
   aiNotice?: string;
@@ -283,6 +292,82 @@ export const TrackingRequestsPage: React.FC = () => {
       setRadarError(
         'Não foi possível alcançar o servidor de inteligência. Verifique sua conexão ou tente novamente.'
       );
+    } finally {
+      setRadarLoading(false);
+    }
+  };
+
+  const handleInstantGoogleKeywords = async () => {
+    setRadarError('');
+    setRadarLoading(true);
+    try {
+      const qs = new URLSearchParams({
+        area: effectiveRadarArea,
+        topic: effectiveRadarTopic,
+        city: effectiveRadarCity,
+        state: radarUf,
+      });
+      const res = await fetch(`/api/seo/keywords?${qs.toString()}`);
+      const rawText = await res.text();
+      const data = rawText ? JSON.parse(rawText) : {};
+      if (!res.ok) {
+        setRadarError(data.error || `Falha ao consultar palavras-chave Google (${res.status}).`);
+      } else {
+        const keywords: DiscoveredKeyword[] = Array.isArray(data.keywords) ? data.keywords : [];
+        const regionalNews: RegionalNewsItem[] = Array.isArray(data.regionalNews)
+          ? data.regionalNews
+          : [];
+        const cityClean = effectiveRadarCity.replace(/\([^)]*\)/g, '').trim();
+        const ethicalSearchLinks: RadarSearchLink[] = [
+          {
+            label: 'Dúvidas abertas em Fóruns e Comunidades',
+            platform: 'Busca Web Aberta',
+            query: `"${effectiveRadarTopic}" "${cityClean}" (dúvida OR ajuda OR "o que fazer")`,
+            url: `https://www.google.com/search?q=${encodeURIComponent(
+              `"${effectiveRadarTopic}" "${cityClean}" (dúvida OR ajuda OR "o que fazer")`
+            )}`,
+          },
+          {
+            label: 'Reclamações públicas recentes na região',
+            platform: 'Reclame Aqui (Público)',
+            query: `site:reclameaqui.com.br "${cityClean}" "${effectiveRadarTopic}"`,
+            url: `https://www.google.com/search?q=${encodeURIComponent(
+              `site:reclameaqui.com.br "${cityClean}" "${effectiveRadarTopic}"`
+            )}`,
+          },
+          {
+            label: 'Notícias locais e ocorrências relevantes',
+            platform: 'Google Notícias',
+            query: `${effectiveRadarTopic} ${cityClean} ${radarUf}`,
+            url: `https://www.google.com/search?tbm=nws&q=${encodeURIComponent(
+              `${effectiveRadarTopic} ${cityClean} ${radarUf}`
+            )}`,
+          },
+          {
+            label: 'Discussões no Reddit / Jusbrasil (Aberto)',
+            platform: 'Comunidades Jurídicas',
+            query: `(site:reddit.com/r/ConselhosLegais OR site:jusbrasil.com.br) "${effectiveRadarTopic}" ${cityClean}`,
+            url: `https://www.google.com/search?q=${encodeURIComponent(
+              `(site:reddit.com/r/ConselhosLegais OR site:jusbrasil.com.br) "${effectiveRadarTopic}" ${cityClean}`
+            )}`,
+          },
+        ];
+
+        setRadarResult({
+          reportText: `## Varredura Gratuita Google Autocomplete + Sinais Regionais (${data.locationLabel})\n\nForam coletadas **${keywords.length} buscas reais do Google** e **${regionalNews.length} notícias/ocorrências regionais** sem consumir cota de IA. Use o painel acima para copiar palavras-chave, publicar no Google Perfil da Empresa e indexar sua página local no Google Search Console.`,
+          webSources: regionalNews.map((n) => ({ title: n.title, uri: n.uri })),
+          ethicalSearchLinks,
+          googleKeywords: keywords,
+          seoBlueprint: data.seoBlueprint,
+          regionalNews,
+          locationLabel: data.locationLabel || `${effectiveRadarCity}/${radarUf}`,
+          modelUsed: 'google-autocomplete-gratuito',
+          generatedAt: data.generatedAt || new Date().toISOString(),
+        });
+        notify('success', `${keywords.length} termos reais do Google coletados para ${effectiveRadarCity}/${radarUf}!`);
+      }
+    } catch {
+      setRadarError('Não foi possível consultar a API gratuita de palavras-chave agora.');
     } finally {
       setRadarLoading(false);
     }
@@ -573,14 +658,24 @@ export const TrackingRequestsPage: React.FC = () => {
               {radarLoading ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  Varrendo sinais públicos em {effectiveRadarCity}...
+                  Varrendo Google e sinais públicos em {effectiveRadarCity}...
                 </>
               ) : (
                 <>
                   <Radar className="w-4 h-4" />
-                  Ativar Radar de Dores em {effectiveRadarCity}/{radarUf}
+                  Ativar Radar Completo em {effectiveRadarCity}/{radarUf}
                 </>
               )}
+            </button>
+
+            <button
+              type="button"
+              disabled={radarLoading}
+              onClick={() => void handleInstantGoogleKeywords()}
+              className="w-full inline-flex items-center justify-center gap-2 py-2 px-4 rounded-lg border border-[#C6A15B] text-[#101827] dark:text-[#E6C684] font-semibold text-xs hover:bg-[#C6A15B]/10 disabled:opacity-60 cursor-pointer"
+            >
+              <Globe className="w-4 h-4 text-[#C6A15B]" />
+              Modo Rápido 100% Gratuito: Palavras-Chave Google + SEO Top 3
             </button>
 
             <div className="p-3 rounded-lg bg-[#F3F5F8] dark:bg-slate-900 text-xs text-slate-600 dark:text-slate-400 flex items-start gap-2">
@@ -609,6 +704,21 @@ export const TrackingRequestsPage: React.FC = () => {
               </div>
             ) : (
               <>
+                {/* Free Live Google Autocomplete + Top-3 Local SEO & Google Business Profile Kit */}
+                {(radarResult.googleKeywords || radarResult.seoBlueprint) && (
+                  <GoogleSeoLeadEngineCard
+                    locationLabel={radarResult.locationLabel}
+                    city={radarCity}
+                    uf={radarUf}
+                    areaId={radarAreaId}
+                    orgId={activeOrg?.id}
+                    keywords={radarResult.googleKeywords || []}
+                    seoBlueprint={radarResult.seoBlueprint}
+                    regionalNews={radarResult.regionalNews || []}
+                    onNotify={notify}
+                  />
+                )}
+
                 {/* Ethical OSINT Public Search Accelerators */}
                 <div className="bg-white dark:bg-[#101827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">

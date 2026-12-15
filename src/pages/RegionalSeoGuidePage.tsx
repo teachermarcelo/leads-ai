@@ -190,6 +190,21 @@ export const RegionalSeoGuidePage: React.FC = () => {
               : []),
           ],
         },
+        ...(isDetailView
+          ? [
+              {
+                '@type': 'LegalService',
+                name: `Guia Educativo ${resolvedArea.label} — ${resolvedCity}/${resolvedUf}`,
+                description: pageDesc,
+                url: canonicalUrl,
+                areaServed: {
+                  '@type': 'City',
+                  name: `${resolvedCity}, ${resolvedUf}, Brasil`,
+                },
+                serviceType: resolvedArea.label,
+              },
+            ]
+          : []),
       ],
     };
 
